@@ -1,0 +1,12 @@
+/* Larder: paprika and mustard. */
+:root { --accent: #B8452A; --accent-ink: #FFF6EA; --tape: #E9B949; --tape-ink: #3A1A0E; --tape-edge: #B98B1E; }
+@media (prefers-color-scheme: dark) { :root { --accent: #F0A07F; --accent-ink: #2A120A; --tape: #C99A2E; --tape-edge: #7A5A10; } }
+.crumb { margin: 0 0 8px; font-size: 15px; } .crumb a { color: var(--ink2); text-decoration: none; }
+.where { margin: -4px 0 12px; }
+.tabs { display: flex; border: 2px solid var(--ink); border-radius: 10px; overflow: hidden; margin: 0 0 12px; }
+.tabs button { flex: 1; border: 0; background: transparent; padding: 9px 6px; font-weight: 600; color: var(--ink2); }
+.tabs button[aria-selected="true"] { background: var(--ink); color: var(--bg); }
+.row .chip + .chip { margin-left: -6px; }
+.jar .big b { font: 700 56px/1 var(--display); }
+.jar .big span { color: var(--ink2); }
+ul.plain { margin: 0; padding-left: 18px; } ul.plain li { margin: 4px 0; }

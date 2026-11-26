@@ -1,0 +1,184 @@
+// Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
+// and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
+import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, stampText, today, buzz } from './kit/ui.js';
+import { Ledger, takeConnectLink } from './kit/ledger.js';
+import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
+import { nfcPanel } from './kit/panel.js';
+import { TYPES, grams, tare, left, freshness, latestWeighs, isLow, queueEntry } from './stock.js';
+import { SAMPLE } from './sample.js';
+
+const demo = new URLSearchParams(location.search).has('demo');
+takeConnectLink('larder');
+const ledger = new Ledger('larder', { demo: demo ? SAMPLE : null });
+const app = $('#app');
+let filter = '', tab = 'all';
+
+const items = () => ledger.docs('items').sort((a, b) => a.name.localeCompare(b.name));
+const item = id => ledger.doc('items', id);
+const weighs = () => ledger.docs('weighs');
+const queue = () => ledger.docs('queue').sort((a, b) => b.at - a.at);
+
+// A jar's state right now: the newest weighing since it was bought, what's left, and its age.
+function jarState(it) {
+  const w = latestWeighs(weighs())[it.id];
+  const fresh = w && (!it.bought || w.at >= Date.parse(it.bought));
+  const l = fresh ? left(it, w.gross) : null;
+  return { w: fresh ? w : null, left: l, age: freshness(it) };
+}
+const AGE = { fresh: ['ok', 'fresh'], fading: ['warn', 'fading'], old: ['bad', 'old'] };
+
+function statusChip(it) {
+  if (it.state === 'out') return h('span', { class: 'chip bad' }, 'out');
+  if (it.state === 'low') return h('span', { class: 'chip warn' }, 'low');
+  if (it.kind === 'jar') {
+    const s = jarState(it);
+    if (s.left) return h('span', { class: 'chip ' + (isLow(it, s.left.pct) ? 'warn' : 'ok') }, s.left.pct + '%');
+    return h('span', { class: 'chip' }, 'have');
+  }
+  return h('span', { class: 'chip ok' }, 'have');
+}
+
+// ---------------------------------------------------------------- home: do I have it?
+function renderHome() {
+  const q = filter.toLowerCase();
+  const list = items().filter(it => (tab === 'all' || (tab === 'jar') === (it.kind === 'jar')) && (!q || it.name.toLowerCase().includes(q) || (it.place || '').toLowerCase().includes(q)));
+  const waiting = queue().filter(x => !x.synced);
+  const listed = items().filter(it => it.state === 'low' || it.state === 'out');
+  const search = h('input', { class: 'search', type: 'search', placeholder: 'Do I have…', value: filter, 'aria-label': 'Search', oninput: e => { filter = e.target.value; renderList(); } });
+  const listEl = h('ul', { class: 'list' });
+  function renderList() {
+    const qq = filter.toLowerCase();
+    const l = items().filter(it => (tab === 'all' || (tab === 'jar') === (it.kind === 'jar')) && (!qq || it.name.toLowerCase().includes(qq) || (it.place || '').toLowerCase().includes(qq)));
+    mount(listEl, l.length ? l.map(row) : h('li', { class: 'empty' }, qq ? `No "${filter}". You don't have it.` : 'Nothing here yet.'));
+  }
+  const row = it => {
+    const s = it.kind === 'jar' ? jarState(it) : null;
+    const sub = [it.place, s?.age ? ageText(it.bought) + ' old' : null].filter(Boolean).join(' · ');
+    return h('li', {}, h('a', { class: 'row', href: '#' + it.id },
+      h('span', { class: 'main' }, h('span', { class: 't' }, it.name), sub ? h('span', { class: 's' }, sub) : null),
+      s?.age && s.age.state !== 'fresh' ? h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]) : null,
+      statusChip(it)));
+  };
+  mount(listEl, list.length ? list.map(row) : h('li', { class: 'empty' }, q ? `No "${filter}". You don't have it.` : 'Nothing here yet.'));
+  return [
+    search,
+    h('div', { class: 'tabs', role: 'tablist' }, [['all', 'Everything'], ['stock', 'Shelves'], ['jar', 'Spices']].map(([k, l]) =>
+      h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; render(); } }, l))),
+    listEl,
+    listed.length ? h('section', { class: 'card' }, h('h2', {}, 'On the list'),
+      h('ul', { class: 'plain' }, listed.map(it => h('li', {}, h('a', { href: '#' + it.id }, it.buy || it.name), ' ', waiting.some(x => x.item === it.id) ? h('small', {}, '(waiting for Home Assistant)') : null)))) : null,
+    h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => editItem(null, 'stock') }, 'New shelf item'), h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(null, 'jar') }, 'New spice jar')),
+  ];
+}
+
+// ---------------------------------------------------------------- one item
+function mark(it, state, why) {
+  const entry = state === 'ok' ? null : queueEntry(it, queue(), why, newId(6));
+  if (entry) ledger.put('queue', entry);
+  ledger.put('items', { ...it, state, stateAt: Date.now() });
+  buzz(60);
+  toast(state === 'ok' ? 'Restocked.' : entry ? 'On the list. Home Assistant picks it up within five minutes.' : 'Already on the list.');
+  render();
+}
+
+function renderItem(it) {
+  const jar = it.kind === 'jar';
+  const s = jar ? jarState(it) : null;
+  const t = jar ? tare(it) : null;
+  const onList = it.state === 'low' || it.state === 'out';
+  return [
+    h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')),
+    h('div', { class: 'tape-wrap' }, h('span', { class: 'tape-cap' }, jar ? (TYPES[it.type] || TYPES.other).label : 'Shelf'), h('div', { class: 'tape' }, it.name)),
+    it.place ? h('p', { class: 'where' }, h('b', {}, 'Kept: '), it.place) : null,
+    onList ? h('div', { class: 'notice warn' }, h('p', {}, h('b', {}, it.state === 'out' ? 'Out. ' : 'Running low. '), `On the shopping list since ${dayText(today(new Date(it.stateAt || Date.now())))}.`)) : null,
+    jar ? h('section', { class: 'card jar' },
+      s.left ? [h('div', { class: 'big' }, h('b', {}, s.left.pct + '%'), h('span', {}, ` left · ${s.left.g} g of ${it.netG} g`)),
+        h('div', { class: 'meter ' + (isLow(it, s.left.pct) ? 'warn' : '') }, h('i', { style: `width:${s.left.pct}%` })),
+        h('p', { class: 'muted' }, `Weighed on Pinch ${stampText(s.w.at)}.`)]
+        : h('p', { class: 'muted' }, s.w ? `Pinch weighed it at ${s.w.gross} g, but the empty jar's weight isn't known yet.` : 'Not weighed since it was bought. Set it on Pinch.'),
+      s.age ? h('p', {}, h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]), ` Bought ${dayText(it.bought)} · ${ageText(it.bought)} old`) : h('p', { class: 'muted' }, 'No purchase date.'),
+      !t && s.w && it.netG ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => { ledger.put('items', { ...it, fullG: s.w.gross }); toast('Full weight set.'); render(); } }, `It was full: use ${s.w.gross} g`)) : null,
+      h('dl', { class: 'facts' },
+        it.netG ? [h('dt', {}, 'Net weight'), h('dd', {}, it.netG + ' g')] : null,
+        t ? [h('dt', {}, 'Empty jar'), h('dd', {}, t + ' g')] : null,
+        h('dt', {}, 'Goes on the list at'), h('dd', {}, (it.lowPct || 20) + '%'))) : null,
+    h('div', { class: 'btns stack' },
+      onList ? h('button', { type: 'button', class: 'btn big', onclick: () => mark(it, 'ok') }, jar ? 'Bought a new jar' : 'Restocked')
+        : [h('button', { type: 'button', class: 'btn big', onclick: () => mark(it, 'out', 'out') }, jar ? 'Empty: put it on the list' : 'Opened the last one'),
+           h('button', { type: 'button', class: 'btn ghost wide', onclick: () => mark(it, 'low', 'low') }, 'Running low')]),
+    jar && !onList ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => newJar(it) }, 'Replaced the jar')) : null,
+    it.buy ? h('p', { class: 'muted' }, 'On the list as: ', h('b', {}, it.buy)) : null,
+    it.note ? h('p', {}, it.note) : null,
+    h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(it) }, 'Edit')),
+    nfcPanel(tagUrl('p', it.id), { note: jar ? 'Under the jar, in the middle of the base, so Pinch can read it too.' : 'On the shelf edge where the thing lives.',
+      onWritten: () => ledger.put('items', { ...item(it.id), tagged: today() }) }),
+  ];
+}
+
+async function newJar(it) {
+  if (!await confirmSheet('A new jar?', 'Sets the bought date to today and forgets the old jar\'s full weight. Set the new jar on Pinch before you use any, so it learns the full weight.', 'New jar')) return;
+  ledger.put('items', { ...it, bought: today(), fullG: null, state: 'ok', stateAt: Date.now() });
+  render();
+}
+
+async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
+  const jar = kind === 'jar';
+  const fields = [
+    { name: 'name', label: 'Name', value: it?.name, required: true, placeholder: jar ? 'Smoked paprika' : 'Coffee beans' },
+    { name: 'place', label: 'Where it\'s kept', value: it?.place, placeholder: jar ? 'Spice drawer' : 'Pantry, top shelf' },
+    { name: 'buy', label: 'On the shopping list as', value: it?.buy, placeholder: 'Leave blank to use the name', hint: 'Brand and size help: "Coffee beans, 2 lb bag".' },
+  ];
+  if (jar) fields.push(
+    { name: 'type', label: 'Kind', type: 'select', value: it?.type || 'ground', options: Object.entries(TYPES).map(([k, v]) => [k, v.label]) },
+    { name: 'net', label: 'Net weight on the label', value: it?.netG ? `${it.netG} g` : '', placeholder: '1.75 oz or 49 g', inputmode: 'decimal' },
+    { name: 'bought', label: 'Bought', type: 'date', value: it?.bought || today() },
+    { name: 'tare', label: 'Empty jar weight (if you know it)', value: it?.tareG ? `${it.tareG} g` : '', placeholder: 'Leave blank: Pinch works it out from a full jar', inputmode: 'decimal' },
+    { name: 'low', label: 'Put it on the list at (%)', type: 'number', value: it?.lowPct || 20, inputmode: 'numeric' });
+  fields.push({ name: 'note', label: 'Note', type: 'textarea', rows: 2, value: it?.note });
+  const v = await sheet({ title: it ? 'Edit ' + it.name : jar ? 'New spice jar' : 'New shelf item', danger: it ? 'Delete' : null, fields });
+  if (!v) return;
+  if (v.__danger) { if (await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.', 'Delete')) { ledger.del('items', it.id); go('#'); } return; }
+  const id = it?.id || presetId || uniqueSlug(v.name, new Set(ledger.docs('items').map(x => x.id)));
+  const doc = { ...(it || { state: 'ok' }), id, kind, name: v.name, place: v.place, buy: v.buy, note: v.note };
+  if (jar) {
+    const net = grams(v.net), tr = grams(v.tare);
+    if (v.net && net == null) { toast('Net weight: a number with oz or g.', 'bad'); return; }
+    Object.assign(doc, { type: v.type, netG: net, bought: v.bought, tareG: tr, lowPct: Number(v.low) || 20 });
+  }
+  ledger.put('items', doc);
+  go('#' + id); render();
+}
+
+// ---------------------------------------------------------------- frame
+function render() {
+  const r = route();
+  if (!ledger.connected) {
+    mount(app, h('div', { class: 'card' }, h('h2', {}, 'Connect first'),
+      h('p', {}, 'Larder keeps its shelves in your Switchboard ledger. Open Switchboard and press Connect beside Larder.'),
+      h('div', { class: 'btns' }, h('a', { class: 'btn', href: 'https://tag.junkdrawer.works/#apps' }, 'Open Switchboard'), h('a', { class: 'btn ghost', href: '?demo' }, 'Try the sample'))));
+    return;
+  }
+  let body;
+  if (r.view === 'item') {
+    const it = item(r.id);
+    body = it ? renderItem(it) : [h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')), h('p', { class: 'empty' }, ledger.has('items') ? `Nothing called "${r.id}" yet.` : 'Loading…'),
+      ledger.has('items') ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => editItem(null, 'stock', r.id) }, 'Make it a shelf item'), h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(null, 'jar', r.id) }, 'Make it a spice jar')) : null];
+  } else body = renderHome();
+  mount(app, body);
+  const st = $('#sync'); st.className = 'sync ' + ledger.state; st.textContent = ledger.statusText();
+  document.title = r.view === 'item' && item(r.id) ? `${item(r.id).name} · Larder` : 'Larder';
+}
+
+window.addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
+ledger.on(() => { const st = $('#sync'); if (st) { st.className = 'sync ' + ledger.state; st.textContent = ledger.statusText(); } });
+render();
+// Pinch adds a list entry itself when a jar weighs in low; mark that jar low here, once.
+function reconcile() {
+  for (const q of queue()) {
+    const it = item(q.item);
+    if (q.why === 'pinch' && it && (it.state || 'ok') === 'ok' && q.at > (it.stateAt || 0)) ledger.put('items', { ...it, state: 'low', stateAt: q.at });
+  }
+}
+if (ledger.connected) ledger.sync(['items', 'weighs', 'queue']).then(() => { reconcile(); render(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+window.__larder = { ledger, render };

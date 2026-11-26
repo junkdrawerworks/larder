@@ -1,0 +1,70 @@
+# Larder → Home Assistant's shopping list. Copy this file to /config/packages/larder.yaml and add two lines to
+# /config/secrets.yaml:
+#   larder_ledger_url: https://script.google.com/macros/s/…/exec
+#   larder_ledger_key: <the key from the ledger sheet's About tab>
+# Every five minutes Home Assistant asks the ledger for list entries it hasn't added yet, adds each to the
+# to-do list below, then marks them added. Change TODO_LIST if your list isn't todo.shopping_list.
+
+rest_command:
+  larder_ledger:
+    url: !secret larder_ledger_url
+    method: post
+    content_type: "text/plain"
+    payload: "{{ body }}"
+    timeout: 30
+
+script:
+  larder_sync:
+    alias: "Larder: add new items to the shopping list"
+    mode: single
+    variables:
+      key: !secret larder_ledger_key
+      todo_list: todo.shopping_list
+    sequence:
+      - action: rest_command.larder_ledger
+        data:
+          body: >-
+            {{ {'op': 'list', 'app': 'larder', 'coll': 'queue', 'since': 0, 'match': {'synced': false}, 'key': key} | to_json }}
+        response_variable: pulled
+      - variables:
+          fresh: >-
+            {{ (pulled.content.docs | default([]) | rejectattr('_deleted', 'defined') | list)
+               if pulled.status == 200 and pulled.content is mapping and pulled.content.ok else [] }}
+      - condition: template
+        value_template: "{{ fresh | count > 0 }}"
+      - repeat:
+          for_each: "{{ fresh }}"
+          sequence:
+            - action: todo.add_item
+              target:
+                entity_id: "{{ todo_list }}"
+              data:
+                item: "{{ repeat.item.text }}"
+      - action: rest_command.larder_ledger
+        data:
+          body: >-
+            {% set ns = namespace(ops=[]) %}
+            {% for d in fresh %}
+              {% set doc = dict(d, synced=true) %}
+              {% set ns.ops = ns.ops + [{'op': 'put', 'app': 'larder', 'coll': 'queue', 'id': d.id, 'doc': doc}] %}
+            {% endfor %}
+            {{ {'op': 'batch', 'key': key, 'ops': ns.ops} | to_json }}
+        response_variable: acked
+      - if: "{{ not (acked.status == 200 and acked.content is mapping and acked.content.ok) }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              title: Larder
+              message: "Added {{ fresh | count }} item(s) to the list but couldn't mark them added in the ledger; they may be added twice."
+
+automation:
+  - id: larder_sync_every_5_min
+    alias: "Larder: check for new shopping-list items"
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+      - trigger: homeassistant
+        event: start
+    actions:
+      - action: script.larder_sync

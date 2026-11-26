@@ -1,0 +1,9 @@
+{
+  "name": "larder",
+  "private": true,
+  "type": "module",
+  "description": "Tap the shelf when you open the last one; it goes on the list.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs && node test/e2e.mjs"
+  }
+}

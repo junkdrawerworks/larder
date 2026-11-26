@@ -1,0 +1,65 @@
+// The arithmetic behind Larder: how much is left in a jar, how old it is, and when to put something on the list.
+// No DOM here, so it is unit-tested.
+import { monthsSince } from './kit/ui.js';
+
+// McCormick's guide to how long spices keep their flavour (quality, not safety): the first number is when it starts
+// to fade, the second when it's really past it.
+export const TYPES = {
+  ground: { label: 'Ground spice', fresh: 24, old: 48 },
+  whole: { label: 'Whole spice', fresh: 36, old: 48 },
+  herb: { label: 'Dried herb', fresh: 12, old: 36 },
+  blend: { label: 'Seasoning blend', fresh: 12, old: 36 },
+  other: { label: 'Other', fresh: 24, old: 48 },
+};
+
+export const OZ = 28.3495;
+// "1.75 oz", "49 g", "49" → grams (a bare number is grams).
+export function grams(text) {
+  const m = /^\s*([\d.]+)\s*(oz|g|gram|grams)?\s*$/i.exec(String(text || ''));
+  if (!m) return null;
+  const n = parseFloat(m[1]);
+  if (!isFinite(n)) return null;
+  return Math.round((/oz/i.test(m[2] || '') ? n * OZ : n) * 10) / 10;
+}
+
+// The empty jar's weight: given directly, or the full jar less the label's net weight.
+export function tare(item) {
+  if (item.tareG > 0) return item.tareG;
+  if (item.fullG > 0 && item.netG > 0 && item.fullG > item.netG) return Math.round((item.fullG - item.netG) * 10) / 10;
+  return null;
+}
+
+// What's left, from a weighing of the whole jar: { g, pct } or null when the jar's empty weight isn't known.
+export function left(item, grossG) {
+  const t = tare(item);
+  if (t == null || !(item.netG > 0) || grossG == null) return null;
+  const g = Math.max(0, Math.round((grossG - t) * 10) / 10);
+  return { g, pct: Math.max(0, Math.min(100, Math.round((g / item.netG) * 100))) };
+}
+
+// How old the jar is against its type's guide: 'fresh', 'fading' or 'old'.
+export function freshness(item, now = new Date()) {
+  if (!item.bought) return null;
+  const t = TYPES[item.type] || TYPES.other;
+  const m = monthsSince(item.bought, now);
+  const fresh = item.freshMonths > 0 ? item.freshMonths : t.fresh;
+  return { months: m, state: m < fresh ? 'fresh' : m < Math.max(t.old, fresh) ? 'fading' : 'old' };
+}
+
+// The newest weighing of each item, from Pinch's log.
+export function latestWeighs(weighs) {
+  const out = {};
+  for (const w of weighs) if (w.item && (!out[w.item] || w.at > out[w.item].at)) out[w.item] = w;
+  return out;
+}
+
+// Whether a jar at this level should go on the list.
+export const isLow = (item, pct) => pct != null && pct <= (item.lowPct > 0 ? item.lowPct : 20);
+
+// A shopping-list entry for an item, or null when it's already on the list: the item was marked low or out and
+// hasn't been restocked since, or an entry is still waiting for Home Assistant.
+export function queueEntry(item, queue, why, id, now = Date.now()) {
+  if (item.state === 'low' || item.state === 'out') return null;
+  if (queue.some(q => q.item === item.id && !q.synced && !q._deleted)) return null;
+  return { id, item: item.id, text: item.buy || item.name, why, at: now, synced: false };
+}
