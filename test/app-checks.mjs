@@ -261,6 +261,10 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await ledgerChecks({ page, ctx, base, assert, problems });
   await secondDevice({ ctx, base, assert });
   await stickerPage({ ctx, base, assert });
+  // Back from an item 40 rows down lands where the list was
+  const { backKeepsPlace } = await import('./kit-checks.mjs');
+  await backKeepsPlace({ browser: ctx.browser(), base, assert, app: 'larder', colls: { weighs: [], queue: [],
+    items: Array.from({ length: 50 }, (_, i) => ({ id: `thing-${i + 1}`, kind: 'stock', name: `Thing ${String(i + 1).padStart(2, '0')}`, place: 'Pantry', state: 'ok', stateAt: 1e12 })) } });
   await restockLeave({ ctx, base, assert });
   await lateAnswers({ ctx, base, assert });
 }

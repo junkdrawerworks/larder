@@ -1,6 +1,6 @@
 // Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
 // and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
-import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink } from './kit/ui.js';
+import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink, onRoute } from './kit/ui.js';
 import { Ledger, watchConnectLinks, refusal, refusedLine, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
@@ -354,7 +354,7 @@ function render() {
   document.title = r.view === 'item' && item(r.id) ? `${item(r.id).name} · Larder` : 'Larder';
 }
 
-window.addEventListener('hashchange', () => { for (const id in restocked) if (route().id !== id) delete restocked[id]; render(); scrollTo(0, 0); });
+onRoute(() => { for (const id in restocked) if (route().id !== id) delete restocked[id]; render(); });
 ledger.on(() => { const st = $('#sync'); if (st) { st.className = 'sync ' + ledger.state; st.textContent = ledger.statusText(); } });
 render();
 // Pinch adds a list entry itself when a jar weighs in low; mark that jar low here, once.
