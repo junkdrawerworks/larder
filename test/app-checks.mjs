@@ -88,6 +88,23 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   assert.match(jar, /Bought today/);
   assert.match(jar, /Empty jar\s+196 g/);
   assert.doesNotMatch(jar, /It was full/, "the old jar's weight offered as the new one's");
+  // a jar Pinch once listed (Home Assistant took it), deleted, then made again from its sticker: a fresh jar, not one
+  // "on the shopping list since" the old entry's day
+  await page.goto('about:blank');
+  await page.goto(base + '?demo#smoked-paprika');
+  await page.evaluate(() => window.__larder.ledger.put('queue', { id: 'q9', item: 'smoked-paprika', text: 'Smoked paprika', why: 'pinch', at: Date.now() - 6 * 86400000, synced: true }));
+  await page.click('#app >> text=Edit');
+  await page.click('dialog >> text=Delete');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('.search');
+  await page.goto(base + '?demo#smoked-paprika');
+  await page.click('text=Make it a spice jar');
+  await page.fill('#f-name', 'Smoked paprika');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('.tape >> text=Smoked paprika');
+  await page.evaluate(() => { window.__larder.reconcile(); window.__larder.render(); });
+  assert.equal(await page.locator('.notice.warn').count(), 0, "the old jar's Pinch entry put the new one on the list");
+  await page.waitForSelector('text=Empty: put it on the list');
   // an address typed by hand that can't be an id: no offer to make it (the ledger would refuse it)
   await page.goto(base + '?demo#tree%20topper');
   await page.waitForSelector("text=can't be an item's id");

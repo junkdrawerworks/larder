@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList } from '../js/stock.js';
+import { grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -91,4 +91,16 @@ test('restocked: what is still on its way to the list, and what Home Assistant a
   const { unsent, added } = onTheList(it, q);
   assert.deepEqual([unsent.map(x => x.id), added.map(x => x.id)], [['q2'], ['q3']]);
   assert.deepEqual(onTheList({ id: 'zz' }, q), { unsent: [], added: [] });
+});
+test("Pinch's list entry marks a jar low only when it came after the jar's last change", () => {
+  const may15 = { id: 'q1', item: 'paprika', why: 'pinch', at: Date.parse('2026-05-15T12:00:00Z'), synced: true };
+  const remade = { id: 'paprika', state: 'ok', stateAt: Date.parse('2026-11-27T12:00:00Z') };   // deleted and made again
+  assert.equal(pinchLow(remade, [may15]), null, "an old jar's entry marked the new one low");
+  assert.equal(pinchLow({ ...remade, stateAt: undefined }, [may15]), may15, 'no stateAt (an item made before it was saved)');
+  const later = { ...may15, id: 'q2', at: Date.parse('2026-12-01T12:00:00Z'), synced: false };
+  assert.equal(pinchLow(remade, [may15, later]), later);
+  assert.equal(pinchLow({ ...remade, state: 'low' }, [later]), null, 'already low');
+  assert.equal(pinchLow(remade, [{ ...later, why: 'low' }]), null, 'only Pinch entries');
+  assert.equal(pinchLow(remade, [{ ...later, _deleted: true }]), null, 'taken back');
+  assert.equal(pinchLow(remade, [{ ...later, at: 1, _updated: Date.parse('2026-12-01T12:00:00Z') }]).id, 'q2', 'no clock: when the ledger got it');
 });

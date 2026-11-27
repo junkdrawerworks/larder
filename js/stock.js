@@ -84,6 +84,14 @@ export function queueEntry(item, queue, why, id, now = Date.now()) {
   if (queue.some(q => q.item === item.id && !q.synced && !q._deleted)) return null;
   return { id, item: item.id, text: item.buy || item.name, why, at: now, synced: false };
 }
+// The entry Pinch made for this item that should mark it low here, or null: the item is ok, and Pinch listed it after
+// the item last changed state (a restock, or the item being made: an entry from before that was another jar's, such as
+// the one before a jar deleted and made again).
+export function pinchLow(item, queue) {
+  if ((item.state || 'ok') !== 'ok') return null;
+  const mine = queue.filter(q => q.why === 'pinch' && q.item === item.id && !q._deleted && when(q) > (item.stateAt || 0));
+  return mine.sort((a, b) => when(b) - when(a))[0] || null;
+}
 // This item's list entries, when it's restocked: those still waiting for Home Assistant (taken back), and those Home
 // Assistant has already added since the item went on the list (to be ticked off there).
 export function onTheList(item, queue) {

@@ -4,7 +4,7 @@ import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, d
 import { Ledger, watchConnectLinks, refusal, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, grams, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList } from './stock.js';
+import { TYPES, grams, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -187,7 +187,8 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   // made from a sticker's page, and the item came in from the ledger while the sheet was open: keep that one
   if (!it && presetId && item(presetId)) { toast(`There's already ${item(presetId).name} on this sticker.`, 'bad'); go('#' + presetId); render(); return; }
   const id = it?.id || presetId || uniqueSlug(v.name, new Set(ledger.docs('items').map(x => x.id)));
-  const doc = { ...(it || { state: 'ok' }), id, kind, name: v.name, place: v.place, buy: v.buy, note: v.note };
+  // a new item starts now: a Pinch entry from before it (an item deleted and made again) isn't its
+  const doc = { ...(it || { state: 'ok', stateAt: Date.now() }), id, kind, name: v.name, place: v.place, buy: v.buy, note: v.note };
   if (jar) {
     const net = grams(v.net), tr = grams(v.tare);
     if (v.net && net == null) { toast('Net weight: a number with oz or g.', 'bad'); return; }
@@ -231,9 +232,9 @@ ledger.on(() => { const st = $('#sync'); if (st) { st.className = 'sync ' + ledg
 render();
 // Pinch adds a list entry itself when a jar weighs in low; mark that jar low here, once.
 function reconcile() {
-  for (const q of queue()) {
-    const it = item(q.item);
-    if (q.why === 'pinch' && it && (it.state || 'ok') === 'ok' && when(q) > (it.stateAt || 0)) ledger.put('items', { ...it, state: 'low', stateAt: when(q) });
+  for (const it of items()) {
+    const q = pinchLow(it, queue());
+    if (q) ledger.put('items', { ...it, state: 'low', stateAt: when(q) });
   }
 }
 ledger.keepUp(['items', 'weighs', 'queue'], () => { reconcile(); render(); });
