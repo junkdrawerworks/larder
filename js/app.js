@@ -1,14 +1,14 @@
 // Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
 // and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
 import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, stampText, today, buzz } from './kit/ui.js';
-import { Ledger, takeConnectLink, refusal } from './kit/ledger.js';
+import { Ledger, watchConnectLinks, refusal } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
 import { TYPES, grams, tare, left, freshness, latestWeighs, isLow, queueEntry } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
-takeConnectLink('larder');
+watchConnectLinks('larder', toast);
 const ledger = new Ledger('larder', { demo: demo ? SAMPLE : null });
 const app = $('#app');
 let filter = '', tab = 'all';
