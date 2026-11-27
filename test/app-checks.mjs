@@ -16,6 +16,9 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.fill('.search', '');
   await page.click('.tabs >> text=Spices');
   assert.equal(await page.locator('.list .row').count(), 4);
+  // a jar at or under its list line says "low" in words, not only in amber
+  assert.deepEqual(await page.locator('a.row[href="#cumin"] .chip').allTextContents(), ['fading', '19% · low'], 'a low jar is marked by colour alone');
+  assert.deepEqual(await page.locator('a.row[href="#smoked-paprika"] .chip').allTextContents(), ['32%']);
   // typed as a keyboard and a person do, and from the Spices tab: it's found, wherever it is
   const found = async q => { await page.fill('.search', q); return page.locator('.list .row .t').allTextContents(); };
   assert.deepEqual(await found('coffee'), ['Coffee beans'], "on the Spices tab, 'coffee' said you don't have it");

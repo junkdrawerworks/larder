@@ -35,7 +35,8 @@ function statusChip(it) {
   if (it.kind === 'jar') {
     const s = jarState(it);
     if (overNet(it, s.left)) return h('span', { class: 'chip warn' }, 'check');
-    if (s.left) return h('span', { class: 'chip ' + (isLow(it, s.left.pct) ? 'warn' : 'ok') }, s.left.pct + '%');
+    // a low jar says so in words, not only in amber (the two chips look alike to red-green colour blindness)
+    if (s.left) return isLow(it, s.left.pct) ? h('span', { class: 'chip warn' }, s.left.pct + '% · low') : h('span', { class: 'chip ok' }, s.left.pct + '%');
     return h('span', { class: 'chip' }, 'have');
   }
   return h('span', { class: 'chip ok' }, 'have');
