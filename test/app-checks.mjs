@@ -1,6 +1,6 @@
 // Larder's own checks, run by test/e2e.mjs on a phone-sized page.
 const fakeNfc = () => { window.__nfc = { writes: [] }; window.NDEFReader = class { async write(m) { window.__nfc.writes.push(m.records[0].data); } async scan() {} }; };
-export async function appChecks({ page, base, assert }) {
+export async function appChecks({ page, ctx, base, assert, problems }) {
   assert.match(await page.locator('#app').innerText(), /connect first/i);
   await page.addInitScript(fakeNfc);
   await page.goto(base + '?demo');
@@ -40,4 +40,41 @@ export async function appChecks({ page, base, assert }) {
   await page.evaluate(() => { window.__larder.ledger.put('weighs', { id: 'w9', item: 'garam', gross: 230.5, at: Date.now() + 1000 }); window.__larder.render(); });
   await page.click('text=It was full: use 230.5 g');
   await page.waitForSelector('.jar .big >> text=100%');
+  await ledgerChecks({ page, ctx, base, assert, problems });
+}
+
+// Two tabs of Larder on one phone (the installed app left open, and the tab a sticker tap opens), connected to a
+// pretend ledger (the kit's own DemoLedger behind script.google.com). The route stays, refusing, once these are done.
+async function ledgerChecks({ page, ctx, base, assert, problems }) {
+  const from = problems.length;
+  const { DemoLedger } = await import(new URL('../js/kit/ledger.js', import.meta.url));
+  const google = new DemoLedger({ 'larder.items': [{ id: 'coffee', kind: 'stock', name: 'Coffee beans', state: 'low', stateAt: Date.now() - 86400000 }] });
+  let up = true;
+  await ctx.route('https://script.google.com/**', route => (up
+    ? route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(JSON.parse(route.request().postData() || '{}'))) })
+    : route.abort('internetdisconnected')));
+  await page.goto(base);
+  await page.evaluate(() => { localStorage.clear(); localStorage.setItem('larder.ledger', JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); });
+  await page.goto('about:blank');
+  await page.goto(base + '#coffee');
+  await page.waitForSelector('.notice.warn >> text=Running low');
+  // the sticker tap: a second tab, where it's restocked
+  const tap = await ctx.newPage();
+  await tap.goto(base + '#coffee');
+  await tap.click('text=Restocked');
+  await tap.waitForSelector('text=Opened the last one');
+  await tap.waitForFunction(() => !/Saving/.test(document.querySelector('#sync').textContent));
+  // the first tab shows it without a reload, and its next change doesn't put the old state back
+  await page.waitForSelector('text=Opened the last one', { timeout: 5000 });
+  await page.click('text=Edit');
+  await page.fill('#f-note', 'The big bag');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForFunction(() => !/Saving/.test(document.querySelector('#sync').textContent));
+  assert.equal(google.store['larder.items'].coffee.state, 'ok', 'the restock stays');
+  assert.equal(google.store['larder.items'].coffee.note, 'The big bag');
+  await tap.close();
+  up = false;
+  await page.evaluate(() => localStorage.clear());
+  await page.goto(base);
+  for (let i = problems.length - 1; i >= from; i--) if (/script\.google\.com|Failed to load resource: net::ERR_INTERNET_DISCONNECTED/.test(problems[i])) problems.splice(i, 1);
 }
