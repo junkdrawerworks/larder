@@ -49,7 +49,7 @@ function renderHome() {
   function renderList() {
     const qq = filter.toLowerCase();
     const l = items().filter(it => (tab === 'all' || (tab === 'jar') === (it.kind === 'jar')) && (!qq || it.name.toLowerCase().includes(qq) || (it.place || '').toLowerCase().includes(qq)));
-    mount(listEl, l.length ? l.map(row) : h('li', { class: 'empty' }, qq ? `No "${filter}". You don't have it.` : 'Nothing here yet.'));
+    mount(listEl, l.length ? l.map(row) : h('li', { class: 'empty' }, qq ? `No "${filter}". You don't have it.` : ledger.notReady('items') || 'Nothing here yet.'));
   }
   const row = it => {
     const s = it.kind === 'jar' ? jarState(it) : null;
@@ -59,7 +59,7 @@ function renderHome() {
       s?.age && s.age.state !== 'fresh' ? h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]) : null,
       statusChip(it)));
   };
-  mount(listEl, list.length ? list.map(row) : h('li', { class: 'empty' }, q ? `No "${filter}". You don't have it.` : 'Nothing here yet.'));
+  mount(listEl, list.length ? list.map(row) : h('li', { class: 'empty' }, q ? `No "${filter}". You don't have it.` : ledger.notReady('items') || 'Nothing here yet.'));
   return [
     search,
     h('div', { class: 'tabs', role: 'tablist' }, [['all', 'Everything'], ['stock', 'Shelves'], ['jar', 'Spices']].map(([k, l]) =>
@@ -160,9 +160,9 @@ function render() {
   }
   let body;
   if (r.view === 'item') {
-    const it = item(r.id);
-    body = it ? renderItem(it) : [h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')), h('p', { class: 'empty' }, ledger.has('items') ? `Nothing called "${r.id}" yet.` : 'Loading…'),
-      ledger.has('items') ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => editItem(null, 'stock', r.id) }, 'Make it a shelf item'), h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(null, 'jar', r.id) }, 'Make it a spice jar')) : null];
+    const it = item(r.id), wait = ledger.notReady('items');
+    body = it ? renderItem(it) : [h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')), h('p', { class: 'empty' }, wait || `Nothing called "${r.id}" yet.`),
+      !wait ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => editItem(null, 'stock', r.id) }, 'Make it a shelf item'), h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(null, 'jar', r.id) }, 'Make it a spice jar')) : null];
   } else body = renderHome();
   mount(app, body);
   const st = $('#sync'); st.className = 'sync ' + ledger.state; st.textContent = ledger.statusText();
@@ -179,6 +179,6 @@ function reconcile() {
     if (q.why === 'pinch' && it && (it.state || 'ok') === 'ok' && q.at > (it.stateAt || 0)) ledger.put('items', { ...it, state: 'low', stateAt: q.at });
   }
 }
-if (ledger.connected) ledger.sync(['items', 'weighs', 'queue']).then(() => { reconcile(); render(); });
+ledger.keepUp(['items', 'weighs', 'queue'], () => { reconcile(); render(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__larder = { ledger, render };
