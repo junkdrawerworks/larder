@@ -1,7 +1,7 @@
 // Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
 // and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
 import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, stampText, today, buzz } from './kit/ui.js';
-import { Ledger, takeConnectLink } from './kit/ledger.js';
+import { Ledger, takeConnectLink, refusal } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
 import { TYPES, grams, tare, left, freshness, latestWeighs, isLow, queueEntry } from './stock.js';
@@ -160,9 +160,9 @@ function render() {
   }
   let body;
   if (r.view === 'item') {
-    const it = item(r.id), wait = ledger.notReady('items');
-    body = it ? renderItem(it) : [h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')), h('p', { class: 'empty' }, wait || `Nothing called "${r.id}" yet.`),
-      !wait ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => editItem(null, 'stock', r.id) }, 'Make it a shelf item'), h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(null, 'jar', r.id) }, 'Make it a spice jar')) : null];
+    const it = item(r.id), wait = ledger.notReady('items'), badId = refusal({ id: r.id });
+    body = it ? renderItem(it) : [h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')), h('p', { class: 'empty' }, wait || (badId ? `"${r.id}" can't be an item's id: letters, digits and dashes only.` : `Nothing called "${r.id}" yet.`)),
+      !wait && !badId ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => editItem(null, 'stock', r.id) }, 'Make it a shelf item'), h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(null, 'jar', r.id) }, 'Make it a spice jar')) : null];
   } else body = renderHome();
   mount(app, body);
   const st = $('#sync'); st.className = 'sync ' + ledger.state; st.textContent = ledger.statusText();
