@@ -184,6 +184,8 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   if (!v) return;
   if (v.__danger) { if (await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.', 'Delete')) { ledger.del('items', it.id); go('#'); } return; }
   if (!it && !ledger.synced('items')) { toast(STILL_LOADING, 'bad'); return; }
+  // made from a sticker's page, and the item came in from the ledger while the sheet was open: keep that one
+  if (!it && presetId && item(presetId)) { toast(`There's already ${item(presetId).name} on this sticker.`, 'bad'); go('#' + presetId); render(); return; }
   const id = it?.id || presetId || uniqueSlug(v.name, new Set(ledger.docs('items').map(x => x.id)));
   const doc = { ...(it || { state: 'ok' }), id, kind, name: v.name, place: v.place, buy: v.buy, note: v.note };
   if (jar) {
@@ -215,7 +217,8 @@ function render() {
   if (r.view === 'item') {
     const it = item(r.id), wait = ledger.notReady('items'), badId = refusal({ id: r.id });
     body = it ? renderItem(it) : [h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')), h('p', { class: 'empty' }, wait || (badId ? `"${r.id}" can't be an item's id: letters, digits and dashes only.` : `Nothing called "${r.id}" yet.`)),
-      !wait && !badId ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: fresh(() => editItem(null, 'stock', r.id)) }, 'Make it a shelf item'), h('button', { type: 'button', class: 'btn ghost', onclick: fresh(() => editItem(null, 'jar', r.id)) }, 'Make it a spice jar')) : null];
+      !wait && !badId ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: fresh(() => item(r.id) ? render() : editItem(null, 'stock', r.id)) }, 'Make it a shelf item'),
+        h('button', { type: 'button', class: 'btn ghost', onclick: fresh(() => item(r.id) ? render() : editItem(null, 'jar', r.id)) }, 'Make it a spice jar')) : null];
   } else body = renderHome();
   mount(app, body);
   const st = $('#sync'); st.className = 'sync ' + ledger.state; st.textContent = ledger.statusText();

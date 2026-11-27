@@ -106,6 +106,58 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.waitForSelector('.jar .big >> text=100%');
   await ledgerChecks({ page, ctx, base, assert, problems });
   await secondDevice({ ctx, base, assert });
+  await stickerPage({ ctx, base, assert });
+}
+
+// A phone that synced earlier (so Make it shows at once from its copy) taps a sticker another device has just set up as
+// a jar, while the ledger takes a second to answer. Make it a spice jar then opens that jar, and when the jar comes
+// in while the sheet is open, Save keeps it instead of putting a blank jar over it.
+async function stickerPage({ ctx, base, assert }) {
+  const { DemoLedger } = await import(new URL('../js/kit/ledger.js', import.meta.url));
+  const jar = { id: 'smoked-paprika', kind: 'jar', name: 'Smoked paprika', type: 'ground', place: 'Spice drawer', netG: 49.6, fullG: 247.6, bought: '2026-10-01', state: 'ok' };
+  const google = new DemoLedger({ 'larder.items': [jar] });
+  let hold = 1000;
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, serviceWorkers: 'block' });
+  const errors = [];
+  phone.on('page', p => p.on('pageerror', e => errors.push(e.message)));
+  try {
+    await phone.route('https://script.google.com/**', async route => {
+      const body = JSON.parse(route.request().postData() || '{}');
+      if (body.op === 'list') await new Promise(r => setTimeout(r, hold));
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(body)) });
+    });
+    // each new tab starts from a copy that has heard from the ledger but hasn't got the jar
+    await phone.addInitScript(() => { try { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.clear();
+      localStorage.setItem('larder.ledger', JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) }));
+      localStorage.setItem('larder.m.items', JSON.stringify({ docs: {}, since: 0, listed: true })); } } catch {} });
+    const unchanged = what => { const { _updated, ...now } = google.store['larder.items']['smoked-paprika']; assert.deepEqual(now, jar, what); };
+    // the press asks the ledger first, and the jar is in its answer
+    let p = await phone.newPage();
+    await p.goto(base + '#smoked-paprika');
+    await p.waitForSelector('text=Nothing called "smoked-paprika" yet.');
+    await p.click('text=Make it a spice jar');
+    await p.waitForSelector('dialog[open], .tape >> text=Smoked paprika');
+    if (await p.locator('dialog[open]').count()) { await p.fill('#f-name', 'Paprika'); await p.click('dialog >> button[type=submit]'); }
+    await p.waitForTimeout(1500);
+    unchanged('Make it a spice jar replaced the jar another device made');
+    assert.equal(await p.locator('.tape').textContent(), 'Smoked paprika');
+    await p.close();
+    // the jar comes in while the sheet is open
+    hold = 3000;
+    p = await phone.newPage();
+    await p.goto(base + '#smoked-paprika');
+    await p.waitForSelector('text=Nothing called "smoked-paprika" yet.');
+    await p.evaluate(() => { window.__larder.ledger.listedAt = Date.now(); });   // asked a moment ago: no catch-up
+    await p.click('text=Make it a spice jar');
+    await p.waitForSelector('dialog[open]');
+    await p.fill('#f-name', 'Paprika');
+    await p.waitForFunction(() => !!window.__larder.ledger.doc('items', 'smoked-paprika'), null, { timeout: 8000 });
+    await p.click('dialog >> button[type=submit]');
+    await p.waitForSelector(".toast.show >> text=There's already Smoked paprika on this sticker.");
+    await p.waitForTimeout(1000);
+    unchanged('a jar that came in while the sheet was open was saved over');
+    assert.deepEqual(errors, [], 'errors on the phone');
+  } finally { await phone.close(); }
 }
 
 // The laptop, connected while Google takes 3 s to answer its first list (a cold start), with the phone's olive oil on
