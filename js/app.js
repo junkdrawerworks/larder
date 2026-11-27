@@ -161,6 +161,7 @@ function restock(it) {
   const asked = onSheet(it.id);
   ledger.flush();
   restocked[it.id] = { at: now, stateAt: doc.stateAt, h: $('#app .notice.warn')?.offsetHeight || 0, said: null };
+  $('#toast.show')?.classList.remove('show');   // the notice says it now: a toast from a press a moment ago ("On the list…") goes
   settle();
   buzz(60);
   render();

@@ -69,6 +69,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   assert.ok(Math.abs((await page.locator('.btn.big').boundingBox()).y - big.y) <= 2, 'the buttons moved under the thumb');
   await page.touchscreen.tap(big.x + big.width / 2, big.y + big.height / 2);
   await page.waitForSelector('.notice.ok >> text=Restocked.');
+  assert.equal(await page.locator('.toast.show').count(), 0, 'Opened the last one\'s "On the list" toast stayed up under the Restocked notice');
   await page.waitForTimeout(800);
   assert.equal(await page.evaluate(() => window.__larder.ledger.doc('items', 'coffee').state), 'ok', "a double tap's second tap put it back on the list");
   assert.deepEqual(await unsent('coffee'), []);
