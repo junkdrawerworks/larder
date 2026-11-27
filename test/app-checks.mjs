@@ -30,6 +30,8 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.waitForSelector('text=Opened the last one');
   await page.click('text=Write sticker');
   await page.waitForFunction(() => window.__nfc.writes[0] === 'https://tag.junkdrawer.works/p/coffee');
+  await page.waitForFunction(() => /^Written [A-Z][a-z]{2} \d{1,2}, \d{4}\.$/.test(document.querySelector('.nfc .state')?.textContent || ''));
+  assert.equal(await page.locator('.nfc > .msg:last-child').textContent(), 'Written. Tap it with the phone to check it opens this page.');
   // an address typed by hand that can't be an id: no offer to make it (the ledger would refuse it)
   await page.goto(base + '?demo#tree%20topper');
   await page.waitForSelector("text=can't be an item's id");

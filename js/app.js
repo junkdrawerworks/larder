@@ -111,7 +111,7 @@ function renderItem(it) {
     it.note ? h('p', {}, it.note) : null,
     h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(it) }, 'Edit')),
     nfcPanel(tagUrl('p', it.id), { note: jar ? 'Under the jar, in the middle of the base, so Pinch can read it too.' : 'On the shelf edge where the thing lives.',
-      onWritten: () => ledger.put('items', { ...item(it.id), tagged: today() }) }),
+      tagged: it.tagged, onWritten: () => { ledger.put('items', { ...(item(it.id) || it), tagged: today() }); render(); } }),
   ];
 }
 
