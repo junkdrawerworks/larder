@@ -4,7 +4,7 @@ import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, d
 import { Ledger, watchConnectLinks, refusal } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when } from './stock.js';
+import { TYPES, grams, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -18,12 +18,10 @@ const item = id => ledger.doc('items', id);
 const weighs = () => ledger.docs('weighs');
 const queue = () => ledger.docs('queue').sort((a, b) => when(b) - when(a));
 
-// A jar's state right now: the newest weighing since it was bought, what's left, and its age.
+// A jar's state right now: the newest weighing of the jar on the shelf now, what's left, and its age.
 function jarState(it) {
-  const w = latestWeighs(weighs())[it.id];
-  const fresh = w && (!it.bought || when(w) >= Date.parse(it.bought));
-  const l = fresh ? left(it, w.gross) : null;
-  return { w: fresh ? w : null, left: l, age: freshness(it) };
+  const w = jarWeigh(it, weighs());
+  return { w, left: w ? left(it, w.gross) : null, age: freshness(it) };
 }
 const AGE = { fresh: ['ok', 'fresh'], fading: ['warn', 'fading'], old: ['bad', 'old'] };
 
@@ -73,11 +71,21 @@ function renderHome() {
 
 // ---------------------------------------------------------------- one item
 function mark(it, state, why) {
-  const entry = state === 'ok' ? null : queueEntry(it, queue(), why, newId(6));
+  if (state === 'ok') return restock(it);
+  const entry = queueEntry(it, queue(), why, newId(6));
   if (entry) ledger.put('queue', entry);
   ledger.put('items', { ...it, state, stateAt: Date.now() });
   buzz(60);
-  toast(state === 'ok' ? 'Restocked.' : entry ? 'On the list. Home Assistant picks it up within five minutes.' : 'Already on the list.');
+  toast(entry ? 'On the list. Home Assistant picks it up within five minutes.' : 'Already on the list.');
+  render();
+}
+
+// Restocked, or a new jar: off the list, and a new jar starts afresh.
+function restock(it) {
+  it = item(it.id) || it;
+  ledger.put('items', it.kind === 'jar' ? newJar(it) : { ...it, state: 'ok', stateAt: Date.now() });
+  buzz(60);
+  toast('Restocked.');
   render();
 }
 
@@ -103,10 +111,10 @@ function renderItem(it) {
         t ? [h('dt', {}, 'Empty jar'), h('dd', {}, t + ' g')] : null,
         h('dt', {}, 'Goes on the list at'), h('dd', {}, (it.lowPct || 20) + '%'))) : null,
     h('div', { class: 'btns stack' },
-      onList ? h('button', { type: 'button', class: 'btn big', onclick: () => mark(it, 'ok') }, jar ? 'Bought a new jar' : 'Restocked')
+      onList ? h('button', { type: 'button', class: 'btn big', onclick: () => restock(it) }, jar ? 'Bought a new jar' : 'Restocked')
         : [h('button', { type: 'button', class: 'btn big', onclick: () => mark(it, 'out', 'out') }, jar ? 'Empty: put it on the list' : 'Opened the last one'),
            h('button', { type: 'button', class: 'btn ghost wide', onclick: () => mark(it, 'low', 'low') }, 'Running low')]),
-    jar && !onList ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => newJar(it) }, 'Replaced the jar')) : null,
+    jar && !onList ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => boughtJar(it, t) }, 'Bought a new jar')) : null,
     it.buy ? h('p', { class: 'muted' }, 'On the list as: ', h('b', {}, it.buy)) : null,
     it.note ? h('p', {}, it.note) : null,
     h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(it) }, 'Edit')),
@@ -115,10 +123,12 @@ function renderItem(it) {
   ];
 }
 
-async function newJar(it) {
-  if (!await confirmSheet('A new jar?', 'Sets the bought date to today and forgets the old jar\'s full weight. Set the new jar on Pinch before you use any, so it learns the full weight.', 'New jar')) return;
-  ledger.put('items', { ...it, bought: today(), fullG: null, state: 'ok', stateAt: Date.now() });
-  render();
+// A new jar before the old one went on the list: the same as on the list, once it's confirmed.
+async function boughtJar(it, t) {
+  if (!await confirmSheet('A new jar?', 'Sets the bought date to today and starts its weighings again. ' + (t
+    ? `The empty jar stays at ${t} g (change it in Edit if the new jar is a different one).`
+    : 'Set the new jar on Pinch before you use any, so it learns the full weight.'), 'New jar')) return;
+  restock(it);
 }
 
 async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
@@ -181,4 +191,4 @@ function reconcile() {
 }
 ledger.keepUp(['items', 'weighs', 'queue'], () => { reconcile(); render(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__larder = { ledger, render };
+window.__larder = { ledger, render, reconcile };

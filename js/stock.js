@@ -1,6 +1,6 @@
 // The arithmetic behind Larder: how much is left in a jar, how old it is, and when to put something on the list.
 // No DOM here, so it is unit-tested.
-import { monthsSince } from './kit/ui.js';
+import { monthsSince, parseDay, today } from './kit/ui.js';
 
 // McCormick's guide to how long spices keep their flavour (quality, not safety): the first number is when it starts
 // to fade, the second when it's really past it.
@@ -55,6 +55,23 @@ export function latestWeighs(weighs) {
   const out = {};
   for (const w of weighs) if (w.item && (!out[w.item] || when(w) > when(out[w.item]))) out[w.item] = w;
   return out;
+}
+
+// When the jar on the shelf now was started: the last "Bought a new jar", or the start of the day it was bought (local
+// midnight: Date.parse('2026-11-27') is midnight UTC, the evening before on Eastern time).
+export function jarSince(item) {
+  const day = item.bought ? parseDay(item.bought).getTime() : 0;
+  return Math.max(item.jarAt || 0, isFinite(day) ? day : 0);
+}
+// This jar's newest weighing since then, or null: an older one was the jar before it.
+export function jarWeigh(item, weighs) {
+  const w = latestWeighs(weighs.filter(x => x.item === item.id))[item.id];
+  return w && when(w) >= jarSince(item) ? w : null;
+}
+// A new jar of the same thing: off the list, bought today, its weighings start again from now, and the empty jar's
+// weight carries over (the same jar refilled, or the same brand's; Edit changes it).
+export function newJar(item, now = Date.now()) {
+  return { ...item, state: 'ok', stateAt: now, bought: today(new Date(now)), jarAt: now, tareG: tare(item) ?? item.tareG, fullG: null };
 }
 
 // Whether a jar at this level should go on the list.

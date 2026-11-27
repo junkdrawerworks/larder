@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when } from '../js/stock.js';
+import { grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar } from '../js/stock.js';
+// A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
+// before). Node takes a new TZ at once.
+process.env.TZ = 'America/New_York';
 
 test('label weights to grams', () => {
   assert.equal(grams('1.75 oz'), 49.6);
@@ -42,6 +45,30 @@ test('one list entry until it is restocked', () => {
   assert.equal(queueEntry({ ...it, buy: 'Cumin, 2 oz' }, [], 'out', 'q4').text, 'Cumin, 2 oz');
 });
 
+const at = s => Date.parse(s);
+test('a weighing counts for the jar on the shelf now', () => {
+  const cumin = { id: 'cumin', netG: 42.5, tareG: 196, bought: '2026-11-27' };
+  const evening = { item: 'cumin', gross: 202, at: at('2026-11-27T01:00:00Z') };   // 8 pm on the 26th in New York: the old jar
+  const morning = { item: 'cumin', gross: 238, at: at('2026-11-27T05:30:00Z') };   // 12:30 am on the 27th: the new one
+  assert.equal(jarSince(cumin), at('2026-11-27T05:00:00Z'), 'the bought day starts at midnight in New York');
+  assert.equal(jarWeigh(cumin, [evening]), null, 'the evening before it was bought');
+  assert.equal(jarWeigh(cumin, [evening, morning]), morning);
+  // "Bought a new jar" at noon: the old jar's weighing from this morning no longer counts, the next one does
+  const noon = at('2026-11-27T17:00:00Z');
+  const fresh = newJar({ ...cumin, bought: '2024-03-01', fullG: 238.5, tareG: undefined, state: 'low', stateAt: 5 }, noon);
+  assert.equal(jarWeigh(fresh, [evening, morning]), null, 'a weighing from before the new jar');
+  const later = { item: 'cumin', gross: 238.4, at: noon + 60000 };
+  assert.equal(jarWeigh(fresh, [evening, morning, later]), later);
+  assert.equal(jarSince({ id: 'x' }), 0, 'no bought date: every weighing counts');
+});
+test('a new jar: bought today, off the list, and the empty jar weight kept', () => {
+  const noon = at('2026-11-27T17:00:00Z');
+  const j = newJar({ id: 'oregano', name: 'Oregano', netG: 21.3, fullG: 217.3, bought: '2025-09-14', state: 'low', stateAt: 5, note: 'Greek' }, noon);
+  assert.deepEqual(j, { id: 'oregano', name: 'Oregano', netG: 21.3, fullG: null, tareG: 196, bought: '2026-11-27', state: 'ok', stateAt: noon, jarAt: noon, note: 'Greek' });
+  assert.equal(newJar({ id: 'a', netG: 40, tareG: 181 }, noon).tareG, 181, 'a typed empty weight stays');
+  assert.equal(newJar({ id: 'b', netG: 40 }, noon).tareG, undefined, 'none known: still none');
+  assert.equal(newJar({ id: 'c', bought: '2026-11-26' }, at('2026-11-27T04:30:00Z')).bought, '2026-11-26', 'today in New York (11:30 pm)');
+});
 test('Pinch with no clock yet: its weighings and list entries go by when the ledger got them', () => {
   // Pinch posts a weighing without `at`, and a list entry with at 1, until it has the time
   const untimed = { item: 'a', gross: 1, _updated: 500 }, older = { item: 'a', gross: 2, at: 400, _updated: 401 }, newer = { item: 'a', gross: 3, at: 600, _updated: 601 };
@@ -51,4 +78,6 @@ test('Pinch with no clock yet: its weighings and list entries go by when the led
   assert.equal(latestWeighs([untimed, older]).a, untimed, 'newer than a timed one before it');
   assert.equal(latestWeighs([untimed, newer]).a, newer, 'an untimed weighing no longer beats every later one');
   assert.equal(latestWeighs([newer, untimed]).a, newer, 'in either order');
+  assert.equal(jarWeigh({ id: 'a', jarAt: 450 }, [untimed, older]), untimed);
+  assert.equal(jarWeigh({ id: 'a', jarAt: 550 }, [untimed, older]), null);
 });

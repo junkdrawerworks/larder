@@ -32,6 +32,36 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.waitForFunction(() => window.__nfc.writes[0] === 'https://tag.junkdrawer.works/p/coffee');
   await page.waitForFunction(() => /^Written [A-Z][a-z]{2} \d{1,2}, \d{4}\.$/.test(document.querySelector('.nfc .state')?.textContent || ''));
   assert.equal(await page.locator('.nfc > .msg:last-child').textContent(), 'Written. Tap it with the phone to check it opens this page.');
+  // a jar Pinch put on the list, then a new jar bought: the old jar's weighing and purchase date go
+  await page.goto(base + '?demo#cumin');
+  await page.waitForSelector('.jar .big');
+  await page.evaluate(() => {
+    const { ledger, reconcile, render } = window.__larder, at = Date.now() - 60000;
+    ledger.put('weighs', { id: 'w8', item: 'cumin', gross: 202, at, from: 'pinch' });
+    ledger.put('queue', { id: 'q8', item: 'cumin', text: 'Cumin, ground', why: 'pinch', at, synced: false });
+    reconcile(); render();
+  });
+  await page.waitForSelector('.notice.warn >> text=Running low.');
+  assert.match(await page.locator('.jar .big').innerText(), /^14%/);
+  await page.click('text=Bought a new jar');
+  await page.waitForSelector('text=Empty: put it on the list');
+  let jar = await page.locator('.jar').innerText();
+  assert.match(jar, /Not weighed since it was bought\. Set it on Pinch\./, 'the old jar\'s weighing still shows');
+  assert.match(jar, /Bought today/);
+  assert.match(jar, /Empty jar\s+196 g/, 'the empty jar weight was lost');
+  assert.doesNotMatch(jar, /It was full/);
+  // a new jar before the old one went on the list, the old one weighed an hour ago: the same, after a yes
+  await page.goto(base + '?demo#oregano');
+  await page.evaluate(() => { window.__larder.ledger.put('weighs', { id: 'w7', item: 'oregano', gross: 202.4, at: Date.now() - 3600000 }); window.__larder.render(); });
+  await page.waitForSelector('.jar .big >> text=30%');
+  await page.click('text=Bought a new jar');
+  await page.waitForSelector('dialog >> text=The empty jar stays at 196 g');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('.jar >> text=Not weighed since it was bought');
+  jar = await page.locator('.jar').innerText();
+  assert.match(jar, /Bought today/);
+  assert.match(jar, /Empty jar\s+196 g/);
+  assert.doesNotMatch(jar, /It was full/, "the old jar's weight offered as the new one's");
   // an address typed by hand that can't be an id: no offer to make it (the ledger would refuse it)
   await page.goto(base + '?demo#tree%20topper');
   await page.waitForSelector("text=can't be an item's id");
