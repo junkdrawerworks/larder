@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grams, netGrams, ozText, ouncesInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers } from '../js/stock.js';
+import { matches, grams, netGrams, ozText, ouncesInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -134,4 +134,18 @@ test('the net weight as the label gives it: a number and oz or g', () => {
   assert.equal(overNet({ netG: 88.5 }, { g: 88.5 }), false);
   assert.equal(overNet({ netG: 88.5 }, { g: 106.3 }), true);
   assert.equal(overNet({ netG: 88.5 }, null), false);
+});
+test('search finds what you have, however it was typed', () => {
+  const cumin = { name: 'Cumin, ground', place: 'Spice drawer' }, coffee = { name: 'Coffee beans', place: 'Pantry, top shelf', buy: 'Coffee beans, 2 lb bag' };
+  assert.equal(matches(cumin, 'cumin '), true, 'the space a keyboard adds after a suggestion');
+  assert.equal(matches(cumin, 'ground cumin'), true, 'words in any order');
+  assert.equal(matches(cumin, 'Cumin, ground'), true);
+  assert.equal(matches(cumin, 'CUM'), true);
+  assert.equal(matches(coffee, '2 lb'), true, 'the shopping-list text');
+  assert.equal(matches(coffee, 'pantry'), true, 'the place');
+  assert.equal(matches({ name: 'Jalapeño flakes' }, 'jalapeno'), true, 'accents');
+  assert.equal(matches({ name: 'Jalapeno flakes' }, 'jalapeño'), true);
+  assert.equal(matches(cumin, 'saffron'), false);
+  assert.equal(matches(cumin, 'cumin saffron'), false, 'every word');
+  assert.equal(matches(cumin, '   '), true, 'nothing typed');
 });

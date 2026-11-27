@@ -4,7 +4,7 @@ import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayTex
 import { Ledger, watchConnectLinks, refusal, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, grams, netGrams, ozText, ouncesInstead, overNet, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers } from './stock.js';
+import { TYPES, matches, grams, netGrams, ozText, ouncesInstead, overNet, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -42,17 +42,23 @@ function statusChip(it) {
 }
 
 // ---------------------------------------------------------------- home: do I have it?
+// While something is typed in the search, everything is searched, whichever tab was open: "You don't have it" means
+// nothing anywhere matched. A tab shows its own things and clears the search.
+const shown = () => filter.trim() ? items().filter(it => matches(it, filter)) : items().filter(it => tab === 'all' || (tab === 'jar') === (it.kind === 'jar'));
 function renderHome() {
-  const q = filter.toLowerCase();
-  const list = items().filter(it => (tab === 'all' || (tab === 'jar') === (it.kind === 'jar')) && (!q || it.name.toLowerCase().includes(q) || (it.place || '').toLowerCase().includes(q)));
+  const list = shown();
   const waiting = queue().filter(x => !x.synced);
   const listed = items().filter(it => it.state === 'low' || it.state === 'out'), wait = ledger.notReady('items');
   const search = h('input', { class: 'search', type: 'search', placeholder: 'Do I have…', value: filter, 'aria-label': 'Search', oninput: e => { filter = e.target.value; renderList(); } });
   const listEl = h('ul', { class: 'list' });
+  const empty = () => h('li', { class: 'empty' }, wait || (filter.trim() ? `No "${filter.trim()}". You don't have it.` : 'Nothing here yet.'));
+  const tabs = h('div', { class: 'tabs', role: 'tablist' }, [['all', 'Everything'], ['stock', 'Shelves'], ['jar', 'Spices']].map(([k, l]) =>
+    h('button', { type: 'button', role: 'tab', dataset: { tab: k }, onclick: () => { tab = k; filter = ''; render(); } }, l)));
+  const showTab = () => { const on = filter.trim() ? 'all' : tab; for (const b of tabs.children) b.setAttribute('aria-selected', String(b.dataset.tab === on)); };
   function renderList() {
-    const qq = filter.toLowerCase();
-    const l = items().filter(it => (tab === 'all' || (tab === 'jar') === (it.kind === 'jar')) && (!qq || it.name.toLowerCase().includes(qq) || (it.place || '').toLowerCase().includes(qq)));
-    mount(listEl, l.length ? l.map(row) : h('li', { class: 'empty' }, wait || (qq ? `No "${filter}". You don't have it.` : 'Nothing here yet.')));
+    const l = shown();
+    mount(listEl, l.length ? l.map(row) : empty());
+    showTab();
   }
   const row = it => {
     const s = it.kind === 'jar' ? jarState(it) : null;
@@ -62,11 +68,11 @@ function renderHome() {
       s?.age && s.age.state !== 'fresh' ? h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]) : null,
       statusChip(it)));
   };
-  mount(listEl, list.length ? list.map(row) : h('li', { class: 'empty' }, wait || (q ? `No "${filter}". You don't have it.` : 'Nothing here yet.')));
+  mount(listEl, list.length ? list.map(row) : empty());
+  showTab();
   return [
     search,
-    h('div', { class: 'tabs', role: 'tablist' }, [['all', 'Everything'], ['stock', 'Shelves'], ['jar', 'Spices']].map(([k, l]) =>
-      h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; render(); } }, l))),
+    tabs,
     listEl,
     listed.length ? h('section', { class: 'card' }, h('h2', {}, 'On the list'),
       h('ul', { class: 'plain' }, listed.map(it => h('li', {}, h('a', { href: '#' + it.id }, it.buy || it.name), ' ', waiting.some(x => x.item === it.id) ? h('small', {}, '(waiting for Home Assistant)') : null)))) : null,

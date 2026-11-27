@@ -93,6 +93,15 @@ export function newJar(item, now = Date.now()) {
   return { ...item, state: 'ok', stateAt: now, bought: today(new Date(now)), jarAt: now, tareG: tare(item) ?? item.tareG, fullG: null };
 }
 
+// Search: every word typed is found in the name, the place or the shopping-list text, in any order, ignoring case,
+// accents and commas ("ground cumin " finds "Cumin, ground"; "jalapeno" finds "Jalapeño"; "2 lb" finds the bag).
+const fold = t => String(t ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/,/g, ' ');
+export function matches(item, q) {
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  const hay = [item.name, item.place, item.buy].map(fold).join('\n');
+  return words.every(w => hay.includes(w));
+}
+
 // Whether a jar at this level should go on the list.
 export const isLow = (item, pct) => pct != null && pct <= (item.lowPct > 0 ? item.lowPct : 20);
 

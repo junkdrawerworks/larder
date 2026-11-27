@@ -16,6 +16,19 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.fill('.search', '');
   await page.click('.tabs >> text=Spices');
   assert.equal(await page.locator('.list .row').count(), 4);
+  // typed as a keyboard and a person do, and from the Spices tab: it's found, wherever it is
+  const found = async q => { await page.fill('.search', q); return page.locator('.list .row .t').allTextContents(); };
+  assert.deepEqual(await found('coffee'), ['Coffee beans'], "on the Spices tab, 'coffee' said you don't have it");
+  assert.equal(await page.locator('.tabs [aria-selected=true]').textContent(), 'Everything');
+  assert.deepEqual(await found('cumin '), ['Cumin, ground'], 'a trailing space');
+  assert.deepEqual(await found('ground cumin'), ['Cumin, ground'], 'word order');
+  assert.deepEqual(await found('2 lb bag'), ['Coffee beans'], 'the shopping-list text');
+  assert.deepEqual(await found('saffron '), []);
+  assert.equal(await page.locator('.list .empty').textContent(), 'No "saffron". You don\'t have it.');
+  await page.click('.tabs >> text=Spices');
+  assert.equal(await page.inputValue('.search'), '', 'a tab clears the search');
+  assert.equal(await page.locator('.list .row').count(), 4);
+  await page.click('.tabs >> text=Everything');
   // a jar: what's left and how old
   await page.goto(base + '?demo#smoked-paprika');
   await page.waitForSelector('.jar .big');
