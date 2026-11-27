@@ -1,6 +1,6 @@
 // Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
 // and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
-import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink } from './kit/ui.js';
+import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink } from './kit/ui.js';
 import { Ledger, watchConnectLinks, refusal, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
@@ -76,6 +76,14 @@ function renderHome() {
 }
 
 // ---------------------------------------------------------------- one item
+// A press that changes the buttons under the thumb: the ones that come in stay inert for a moment, so a double tap's
+// second tap doesn't press them (Restocked's second tap landed on Running low and put it straight back on the list).
+let settleUntil = 0;
+function settle() {
+  settleUntil = Date.now() + 700;
+  setTimeout(() => $$('.settling').forEach(el => el.classList.remove('settling')), 720);
+}
+
 function mark(it, state, why) {
   if (state === 'ok') return restock(it);
   it = item(it.id) || it;
@@ -83,6 +91,7 @@ function mark(it, state, why) {
   const entry = queueEntry(it, queue(), why, newId(6), now);
   if (entry) ledger.put('queue', entry);
   ledger.put('items', { ...it, state, stateAt: now });
+  settle();
   buzz(60);
   toast(entry ? 'On the list. Home Assistant picks it up within five minutes.' : 'Already on the list.');
   render();
@@ -105,6 +114,32 @@ function onSheet(id) {
   return Promise.race([ask, new Promise(r => setTimeout(() => r(null), 8000))]);
 }
 
+// After Restocked the item's page says so where "On the shopping list since" was, at that notice's height (so nothing
+// moves under a second tap), then what the sheet said. It stays while the page is open, for a minute. An answer that
+// comes once its page is closed is a toast that names the item, with any others that land while it shows.
+const restocked = {};   // item id: { at, stateAt, h, said: null while asking, '' with nothing to say, or the answer }
+const SAID = { had: 'Tick it off Home Assistant\'s list too.', gone: 'Taken off the list before Home Assistant got it.',
+  unsure: 'If it\'s on Home Assistant\'s list, tick it off there.' };
+const LATE = { had: ['tick it off Home Assistant\'s list too.', 'Tick these off Home Assistant\'s list: '],
+  gone: ['taken off the list before Home Assistant got it.', 'Taken off the list before Home Assistant got them: '],
+  unsure: ['if it\'s on Home Assistant\'s list, tick it off there.', 'If these are on Home Assistant\'s list, tick them off there: '] };
+let heard = [], heardUntil = 0;
+function answered(it, kind) {
+  const r = route(), mine = restocked[it.id];
+  if (mine && r.view === 'item' && r.id === it.id) {    // after the moment the buttons are inert, so a longer line moves nothing then
+    mine.said = kind ? SAID[kind] : ''; setTimeout(render, Math.max(0, settleUntil - Date.now())); return;
+  }
+  if (!kind) return;
+  if (Date.now() > heardUntil) heard = [];
+  heard = [...heard.filter(x => x.name !== it.name), { name: it.name, kind }];
+  const text = Object.entries(LATE).map(([k, [one, many]]) => {
+    const names = heard.filter(x => x.kind === k).map(x => x.name);
+    return !names.length ? '' : names.length === 1 ? `${names[0]}: ${one}` : many + names.join(', ') + '.';
+  }).filter(Boolean).join(' ');
+  toast(text);
+  heardUntil = Date.now() + toastMs(text);
+}
+
 // Restocked, or a new jar: off the list. The entries this copy has waiting for Home Assistant are taken back at once,
 // in the same save as the item, and sent straight away, so a tab closed a moment later has still sent them (Home
 // Assistant skips deleted entries; taking back one it had already added does no harm). Whether it had is only known
@@ -117,15 +152,16 @@ function restock(it) {
   for (const q of was.unsent) ledger.del('queue', q.id);
   const asked = onSheet(it.id);
   ledger.flush();
+  restocked[it.id] = { at: now, stateAt: doc.stateAt, h: $('#app .notice.warn')?.offsetHeight || 0, said: null };
+  settle();
   buzz(60);
-  toast('Restocked.');
   render();
   return offTheList(it, doc, was, asked);
 }
 async function offTheList(it, doc, was, asked) {
   const rows = await asked;
   const still = () => { const x = item(it.id); return !!x && (x.state || 'ok') === 'ok' && x.stateAt === doc.stateAt; };
-  if (!still()) return;                              // marked again since: this answer is out of date
+  if (!still()) { delete restocked[it.id]; return; }   // marked again since: this answer is out of date
   const taken = new Set(was.unsent.map(q => q.id));
   let had = was.added.length > 0, unsure = false;
   for (const q of rows || []) {
@@ -134,11 +170,9 @@ async function offTheList(it, doc, was, asked) {
     else if (q.synced) { if (taken.has(q.id) || when(q) >= (it.stateAt || 0)) had = true; }
     else if (!taken.has(q.id)) { ledger.del('queue', q.id); taken.add(q.id); }   // waiting, and not in this copy yet
   }
-  if (!taken.size && !had) return;
+  if (!taken.size && !had) return answered(it, '');
   const gone = !!rows && taken.size > 0 && !unsure && await sent([...taken]);
-  if (had) toast('Restocked. Tick it off Home Assistant\'s list too.');
-  else if (gone) toast('Restocked. Taken off the list before Home Assistant got it.');
-  else toast('Restocked. If it\'s on Home Assistant\'s list, tick it off there.');
+  answered(it, had ? 'had' : gone ? 'gone' : 'unsure');
 }
 
 function renderItem(it) {
@@ -146,12 +180,16 @@ function renderItem(it) {
   const s = jar ? jarState(it) : null;
   const t = jar ? tare(it) : null;
   const onList = it.state === 'low' || it.state === 'out';
+  const done = restocked[it.id], justNow = !onList && done && done.stateAt === it.stateAt && Date.now() - done.at < 60000;
+  const calm = Date.now() < settleUntil ? ' settling' : '';
   return [
     h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')),
     h('div', { class: 'tape-wrap' }, h('span', { class: 'tape-cap' }, jar ? (TYPES[it.type] || TYPES.other).label : 'Shelf'), h('div', { class: 'tape' }, it.name)),
     it.place ? h('p', { class: 'where' }, h('b', {}, 'Kept: '), it.place) : null,
     onList ? h('div', { class: 'notice warn' }, h('p', {}, h('b', {}, it.state === 'out' ? 'Out. ' : 'Running low. '),
-      it.stateAt > SINCE ? `On the shopping list since ${dayText(today(new Date(it.stateAt)))}.` : 'On the shopping list.')) : null,
+      it.stateAt > SINCE ? `On the shopping list since ${dayText(today(new Date(it.stateAt)))}.` : 'On the shopping list.'))
+      : justNow ? h('div', { class: 'notice ok', role: 'status', style: done.h ? `min-height:${done.h}px` : null },
+        h('p', {}, h('b', {}, 'Restocked.'), done.said == null ? ' Checking the shopping list…' : done.said ? ' ' + done.said : '')) : null,
     jar ? h('section', { class: 'card jar' },
       s.left ? [h('div', { class: 'big' }, h('b', {}, s.left.pct + '%'), h('span', {}, ` left · ${s.left.g} g of ${it.netG} g`)),
         h('div', { class: 'meter ' + (isLow(it, s.left.pct) ? 'warn' : '') }, h('i', { style: `width:${s.left.pct}%` })),
@@ -163,11 +201,11 @@ function renderItem(it) {
         it.netG ? [h('dt', {}, 'Net weight'), h('dd', {}, it.netG + ' g')] : null,
         t ? [h('dt', {}, 'Empty jar'), h('dd', {}, t + ' g')] : null,
         h('dt', {}, 'Goes on the list at'), h('dd', {}, (it.lowPct || 20) + '%'))) : null,
-    h('div', { class: 'btns stack' },
+    h('div', { class: 'btns stack' + calm },
       onList ? h('button', { type: 'button', class: 'btn big', onclick: () => restock(it) }, jar ? 'Bought a new jar' : 'Restocked')
         : [h('button', { type: 'button', class: 'btn big', onclick: () => mark(it, 'out', 'out') }, jar ? 'Empty: put it on the list' : 'Opened the last one'),
            h('button', { type: 'button', class: 'btn ghost wide', onclick: () => mark(it, 'low', 'low') }, 'Running low')]),
-    jar && !onList ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => boughtJar(it, t) }, 'Bought a new jar')) : null,
+    jar && !onList ? h('div', { class: 'btns' + calm }, h('button', { type: 'button', class: 'btn ghost', onclick: () => boughtJar(it, t) }, 'Bought a new jar')) : null,
     it.buy ? h('p', { class: 'muted' }, 'On the list as: ', h('b', {}, it.buy)) : null,
     it.note ? h('p', {}, it.note) : null,
     h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(it) }, 'Edit')),
@@ -245,7 +283,7 @@ function render() {
   document.title = r.view === 'item' && item(r.id) ? `${item(r.id).name} · Larder` : 'Larder';
 }
 
-window.addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { for (const id in restocked) if (route().id !== id) delete restocked[id]; render(); scrollTo(0, 0); });
 ledger.on(() => { const st = $('#sync'); if (st) { st.className = 'sync ' + ledger.state; st.textContent = ledger.statusText(); } });
 render();
 // Pinch adds a list entry itself when a jar weighs in low; mark that jar low here, once.
