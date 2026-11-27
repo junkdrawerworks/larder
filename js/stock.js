@@ -38,6 +38,13 @@ export function ouncesInstead(text, unit) {
   if (g == null || !(g > 0) || g >= 10 || /oz/i.test(String(text)) || (unit !== 'g' && !/g/i.test(String(text)))) return null;
   return netGrams(String(text).replace(/\s*(g|grams?)\s*$/i, ''), 'oz');
 }
+// The other way: a bare number with oz beside it (a new jar's default) over 20 oz, 567 g, more than the biggest common
+// spice jars, is almost surely the label's grams in brackets ("NET WT 3.12 OZ (88g)"): the grams it would be.
+export function gramsInstead(text, unit) {
+  const m = /^\s*(\d+(?:[.,]\d*)?|[.,]\d+)\s*$/.exec(String(text ?? ''));
+  if (!m || unit !== 'oz' || !(parseFloat(m[1].replace(',', '.')) > 20)) return null;
+  return netGrams(text, 'g');
+}
 // A weighing that leaves well over the label's net weight (over 120%): the net weight is wrong, not the jar overfull.
 export const overNet = (item, l) => !!l && item.netG > 0 && l.g > item.netG * 1.2;
 

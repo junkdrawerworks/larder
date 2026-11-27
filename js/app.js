@@ -4,7 +4,7 @@ import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayTex
 import { Ledger, watchConnectLinks, refusal, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, matches, grams, netGrams, ozText, ouncesInstead, overNet, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers } from './stock.js';
+import { TYPES, matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -268,6 +268,14 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
       const ans = await sheet({ title: 'Ounces or grams?', body: h('p', {}, `You typed ${n} g. Most jars this size are ounces: ${n} oz is ${oz} g.`), ok: `Use ${oz} g`, other: `Keep ${net} g` });
       if (!ans) { toast('Not saved.'); return; }
       if (!ans.__other) { net = oz; netUnit = 'oz'; }
+    }
+    const gr = net !== it?.netG ? gramsInstead(v.net, netUnit) : null;
+    if (gr) {
+      const n = v.net.trim();
+      const ans = await sheet({ title: 'Ounces or grams?', body: h('p', {}, `You typed ${n} oz, which is ${net} g, more than most jars. Labels give grams in brackets: ${n} g is ${ozText(gr)} oz.`),
+        ok: `Use ${n} g`, other: `Keep ${n} oz` });
+      if (!ans) { toast('Not saved.'); return; }
+      if (!ans.__other) { net = gr; netUnit = 'g'; }
     }
   }
   if (!it && !ledger.synced('items')) { toast(STILL_LOADING, 'bad'); return; }

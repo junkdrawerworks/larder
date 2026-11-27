@@ -176,6 +176,19 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.click('dialog[open] >> text=Use 88.5 g');
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
   assert.deepEqual(await garlic(), [88.5, 'oz']);
+  // and the other way: the label's grams (in brackets on a US label) typed with oz beside them, a jar that big
+  await page.goto(base + '?demo');
+  await page.click('text=New spice jar');
+  await page.fill('#f-name', 'Chili powder');
+  await page.fill('#f-net', '88');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('dialog[open] >> text=Ounces or grams?');
+  assert.equal(await page.locator('dialog[open] p').textContent(), 'You typed 88 oz, which is 2494.8 g, more than most jars. Labels give grams in brackets: 88 g is 3.1 oz.');
+  assert.equal(await page.locator('dialog[open] .sheet-bar .btn.ghost').first().textContent(), 'Keep 88 oz');
+  await page.click('dialog[open] >> text=Use 88 g');
+  await page.waitForSelector('.tape >> text=Chili powder');
+  assert.deepEqual(await page.evaluate(() => { const d = window.__larder.ledger.doc('items', 'chili-powder'); return [d.netG, d.netUnit]; }), [88, 'g'],
+    '88 typed with oz beside it was saved as 2494.8 g without asking');
   // a jar whose net weight is wrong: Pinch's weighing says so instead of 100%
   await page.goto(base + '?demo#oregano');
   await page.evaluate(() => { const { ledger, render } = window.__larder; ledger.put('items', { ...ledger.doc('items', 'oregano'), netG: 3.1 });

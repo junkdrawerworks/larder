@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matches, grams, netGrams, ozText, ouncesInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers } from '../js/stock.js';
+import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -130,6 +130,13 @@ test('the net weight as the label gives it: a number and oz or g', () => {
   assert.equal(ouncesInstead('49', 'g'), null);
   assert.equal(ouncesInstead('0.3', 'oz'), null, 'a tiny jar in ounces is fine (saffron)');
   assert.equal(ouncesInstead('3.12', 'oz'), null);
+  assert.equal(gramsInstead('88', 'oz'), 88, 'the label\'s grams typed with oz beside them (2494.8 g) are asked about');
+  assert.equal(gramsInstead('88,5', 'oz'), 88.5);
+  assert.equal(gramsInstead('18', 'oz'), null, 'a big jar in ounces is fine');
+  assert.equal(gramsInstead('20', 'oz'), null);
+  assert.equal(gramsInstead('88 oz', 'oz'), null, 'oz typed with the number: meant');
+  assert.equal(gramsInstead('88', 'g'), null);
+  assert.equal(gramsInstead('', 'oz'), null);
   assert.equal(overNet({ netG: 3.1 }, { g: 86.4 }), true);
   assert.equal(overNet({ netG: 88.5 }, { g: 88.5 }), false);
   assert.equal(overNet({ netG: 88.5 }, { g: 106.3 }), true);
