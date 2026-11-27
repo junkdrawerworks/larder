@@ -152,6 +152,9 @@ test('search finds what you have, however it was typed', () => {
   assert.equal(matches(coffee, 'pantry'), true, 'the place');
   assert.equal(matches({ name: 'Jalapeño flakes' }, 'jalapeno'), true, 'accents');
   assert.equal(matches({ name: 'Jalapeno flakes' }, 'jalapeño'), true);
+  assert.equal(matches({ name: "Za'atar" }, 'za\u2019atar'), true, 'a phone keyboard\'s curly apostrophe');
+  assert.equal(matches({ name: "Za'atar" }, 'zaatar'), true, 'no apostrophe at all');
+  assert.equal(matches({ name: 'Za\u2019atar' }, "za'atar"), true);
   assert.equal(matches(cumin, 'saffron'), false);
   assert.equal(matches(cumin, 'cumin saffron'), false, 'every word');
   assert.equal(matches(cumin, '   '), true, 'nothing typed');
