@@ -169,8 +169,9 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   // typed as grams by mistake: a jar that small is asked about
   await page.selectOption('#f-netUnit', 'g');
   await page.click('dialog >> button[type=submit]');
-  await page.waitForSelector('dialog[open] >> text=Is that 3.12 g?');
-  assert.equal(await page.locator('dialog[open] p').textContent(), 'Most jars this size are ounces: 3.12 oz is 88.5 g.');
+  await page.waitForSelector('dialog[open] >> text=Ounces or grams?');
+  assert.equal(await page.locator('dialog[open] h2').textContent(), 'Ounces or grams?', 'the title reads "3.12 G" in capitals');
+  assert.equal(await page.locator('dialog[open] p').textContent(), 'You typed 3.12 g. Most jars this size are ounces: 3.12 oz is 88.5 g.');
   assert.equal(await page.locator('dialog[open] .sheet-bar .btn.ghost').first().textContent(), 'Keep 3.1 g');
   await page.click('dialog[open] >> text=Use 88.5 g');
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));

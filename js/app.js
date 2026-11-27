@@ -264,7 +264,8 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
     const oz = net !== it?.netG ? ouncesInstead(v.net, netUnit) : null;
     if (oz) {
       const n = v.net.replace(/\s*(g|grams?)\s*$/i, '');
-      const ans = await sheet({ title: `Is that ${n} g?`, body: h('p', {}, `Most jars this size are ounces: ${n} oz is ${oz} g.`), ok: `Use ${oz} g`, other: `Keep ${net} g` });
+      // sheet titles are set in capitals, and "3.12 G" isn't grams: the title names both units in words
+      const ans = await sheet({ title: 'Ounces or grams?', body: h('p', {}, `You typed ${n} g. Most jars this size are ounces: ${n} oz is ${oz} g.`), ok: `Use ${oz} g`, other: `Keep ${net} g` });
       if (!ans) { toast('Not saved.'); return; }
       if (!ans.__other) { net = oz; netUnit = 'oz'; }
     }
