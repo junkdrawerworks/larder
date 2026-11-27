@@ -24,6 +24,7 @@ function jarState(it) {
   return { w, left: w ? left(it, w.gross) : null, age: freshness(it) };
 }
 const AGE = { fresh: ['ok', 'fresh'], fading: ['warn', 'fading'], old: ['bad', 'old'] };
+const SINCE = Date.UTC(2020, 0, 1);   // an older stateAt isn't a real time (the sample used to say 1: Dec 31, 1969)
 
 function statusChip(it) {
   if (it.state === 'out') return h('span', { class: 'chip bad' }, 'out');
@@ -102,7 +103,8 @@ function renderItem(it) {
     h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')),
     h('div', { class: 'tape-wrap' }, h('span', { class: 'tape-cap' }, jar ? (TYPES[it.type] || TYPES.other).label : 'Shelf'), h('div', { class: 'tape' }, it.name)),
     it.place ? h('p', { class: 'where' }, h('b', {}, 'Kept: '), it.place) : null,
-    onList ? h('div', { class: 'notice warn' }, h('p', {}, h('b', {}, it.state === 'out' ? 'Out. ' : 'Running low. '), `On the shopping list since ${dayText(today(new Date(it.stateAt || Date.now())))}.`)) : null,
+    onList ? h('div', { class: 'notice warn' }, h('p', {}, h('b', {}, it.state === 'out' ? 'Out. ' : 'Running low. '),
+      it.stateAt > SINCE ? `On the shopping list since ${dayText(today(new Date(it.stateAt)))}.` : 'On the shopping list.')) : null,
     jar ? h('section', { class: 'card jar' },
       s.left ? [h('div', { class: 'big' }, h('b', {}, s.left.pct + '%'), h('span', {}, ` left · ${s.left.g} g of ${it.netG} g`)),
         h('div', { class: 'meter ' + (isLow(it, s.left.pct) ? 'warn' : '') }, h('i', { style: `width:${s.left.pct}%` })),

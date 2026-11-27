@@ -44,6 +44,10 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   assert.equal(await page.locator('.nfc > .msg:last-child').textContent(), 'Written. Tap it with the phone to check it opens this page.');
   // one Home Assistant already added, put on the list in the sample on Nov 24
   await page.goto(base + '?demo#hvac-filters');
+  assert.equal(await page.locator('.notice.warn').innerText(), 'Running low. On the shopping list since Nov 24, 2026.');
+  // a record with no real time for it (the sample used to say 1): no date at all, not Dec 31, 1969
+  await page.evaluate(() => { const { ledger, render } = window.__larder; ledger.put('items', { ...ledger.doc('items', 'hvac-filters'), stateAt: 1 }); render(); });
+  assert.equal(await page.locator('.notice.warn').innerText(), 'Running low. On the shopping list.');
   await page.click('text=Restocked');
   await page.waitForSelector(".toast.show >> text=Restocked. Tick it off Home Assistant's list too.");
   // a jar Pinch put on the list, then a new jar bought: the old jar's weighing and purchase date go
