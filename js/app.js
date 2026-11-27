@@ -1,6 +1,6 @@
 // Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
 // and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
-import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held } from './kit/ui.js';
+import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink } from './kit/ui.js';
 import { Ledger, watchConnectLinks, refusal, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
@@ -154,7 +154,7 @@ function renderItem(it) {
     it.note ? h('p', {}, it.note) : null,
     h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(it) }, 'Edit')),
     nfcPanel(tagUrl('p', it.id), { note: jar ? 'Under the jar, in the middle of the base, so Pinch can read it too.' : 'On the shelf edge where the thing lives.',
-      tagged: it.tagged, onWritten: () => { ledger.put('items', { ...(item(it.id) || it), tagged: today() }); render(); } }),
+      sample: !!ledger.demo, tagged: it.tagged, onWritten: () => { ledger.put('items', { ...(item(it.id) || it), tagged: today() }); render(); } }),
   ];
 }
 
@@ -219,6 +219,7 @@ function render() {
   } else body = renderHome();
   mount(app, body);
   const st = $('#sync'); st.className = 'sync ' + ledger.state; st.textContent = ledger.statusText();
+  if (ledger.demo && !$('.sample-out')) st.after(sampleLink());
   document.title = r.view === 'item' && item(r.id) ? `${item(r.id).name} · Larder` : 'Larder';
 }
 

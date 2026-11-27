@@ -6,6 +6,9 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.goto(base + '?demo');
   await page.waitForSelector('.list .row');
   assert.equal(await page.locator('.list .row').count(), 8);
+  // the sample says so under the name, with the way out beside it
+  assert.equal(await page.locator('#sync').textContent(), 'Sample data: nothing is kept');
+  assert.deepEqual(await page.locator('#sync + a.sample-out').evaluate(a => [a.textContent, a.getAttribute('href')]), ['Leave the sample', './']);
   await page.fill('.search', 'cum');
   assert.equal(await page.locator('.list .row').count(), 1);
   await page.fill('.search', 'saffron');
@@ -40,6 +43,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.waitForSelector('.toast.show >> text=Restocked. Taken off the list before Home Assistant got it.');
   await page.waitForSelector('text=Opened the last one');
   assert.deepEqual(await unsent('coffee'), [], 'a restocked item still waits to go on the list');
+  assert.equal(await page.locator('.nfc .msg.sample').textContent(), 'This writes a real sticker with the sample\'s link.');
   await page.click('text=Write sticker');
   await page.waitForFunction(() => window.__nfc.writes[0] === 'https://tag.junkdrawer.works/p/coffee');
   await page.waitForFunction(() => /^Written [A-Z][a-z]{2} \d{1,2}, \d{4}\.$/.test(document.querySelector('.nfc .state')?.textContent || ''));
