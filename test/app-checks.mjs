@@ -157,6 +157,12 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.click('text=New spice jar');
   await page.fill('#f-name', 'Garlic powder');
   assert.equal(await page.inputValue('#f-netUnit'), 'oz');
+  // a net weight that doesn't read keeps the sheet open with what was typed
+  await page.fill('#f-net', '2 ounces');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('dialog[open] .sheet-msg >> text=Net weight: a number, like 3.12.');
+  assert.equal(await page.inputValue('#f-name'), 'Garlic powder', 'the refused Save lost what was typed');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'f-net');
   await page.fill('#f-net', '3.12');
   assert.equal(await page.locator('.net-hint').textContent(), '= 88.5 g');
   assert.equal(await page.locator('label[for=f-tare] span').textContent(), 'Empty jar weight in grams (if you know it)');
@@ -169,12 +175,24 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   assert.deepEqual([await page.inputValue('#f-net'), await page.inputValue('#f-netUnit')], ['3.12', 'oz']);
   // typed as grams by mistake: a jar that small is asked about
   await page.selectOption('#f-netUnit', 'g');
+  await page.fill('#f-note', 'The big jar from the warehouse store');
+  await page.click('dialog >> button[type=submit]');
+  // the question opens over the Edit sheet; Cancel there goes back to it with everything typed, and nothing saved
+  const question = page.locator('dialog[open]').last();
+  await page.waitForSelector('dialog[open] >> text=Ounces or grams?');
+  assert.equal(await question.locator('h2').textContent(), 'Ounces or grams?', 'the title reads "3.12 G" in capitals');
+  assert.equal(await question.locator('form > p').textContent(), 'You typed 3.12 g. Most jars this size are ounces: 3.12 oz is 88.5 g.');
+  assert.equal(await question.locator('.sheet-bar .btn.ghost').first().textContent(), 'Keep 3.1 g');
+  await question.locator('text=Cancel').click();
+  await page.waitForSelector('dialog[open] .sheet-msg >> text=Not saved. Check the net weight and its unit.');
+  assert.equal(await page.locator('dialog[open]').count(), 1, 'Cancel on the question closed the Edit sheet too');
+  assert.deepEqual([await page.inputValue('#f-net'), await page.inputValue('#f-netUnit'), await page.inputValue('#f-note')], ['3.12', 'g', 'The big jar from the warehouse store'],
+    'Cancel on the question lost what was typed');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'f-net');
+  assert.equal(await page.evaluate(() => window.__larder.ledger.doc('items', 'garlic-powder').note || ''), '', 'Cancel on the question saved');
   await page.click('dialog >> button[type=submit]');
   await page.waitForSelector('dialog[open] >> text=Ounces or grams?');
-  assert.equal(await page.locator('dialog[open] h2').textContent(), 'Ounces or grams?', 'the title reads "3.12 G" in capitals');
-  assert.equal(await page.locator('dialog[open] p').textContent(), 'You typed 3.12 g. Most jars this size are ounces: 3.12 oz is 88.5 g.');
-  assert.equal(await page.locator('dialog[open] .sheet-bar .btn.ghost').first().textContent(), 'Keep 3.1 g');
-  await page.click('dialog[open] >> text=Use 88.5 g');
+  await question.locator('text=Use 88.5 g').click();
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
   assert.deepEqual(await garlic(), [88.5, 'oz']);
   // and the other way: the label's grams (in brackets on a US label) typed with oz beside them, a jar that big
@@ -182,11 +200,19 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.click('text=New spice jar');
   await page.fill('#f-name', 'Chili powder');
   await page.fill('#f-net', '88');
+  await page.fill('#f-place', 'Spice drawer, back row');
   await page.click('dialog >> button[type=submit]');
   await page.waitForSelector('dialog[open] >> text=Ounces or grams?');
-  assert.equal(await page.locator('dialog[open] p').textContent(), 'You typed 88 oz, which is 2494.8 g, more than most jars. Labels give grams in brackets: 88 g is 3.1 oz.');
-  assert.equal(await page.locator('dialog[open] .sheet-bar .btn.ghost').first().textContent(), 'Keep 88 oz');
-  await page.click('dialog[open] >> text=Use 88 g');
+  assert.equal(await question.locator('form > p').textContent(), 'You typed 88 oz, which is 2494.8 g, more than most jars. Labels give grams in brackets: 88 g is 3.1 oz.');
+  assert.equal(await question.locator('.sheet-bar .btn.ghost').first().textContent(), 'Keep 88 oz');
+  await question.locator('text=Cancel').click();
+  await page.waitForSelector('dialog[open] .sheet-msg >> text=Not saved. Check the net weight and its unit.');
+  assert.deepEqual([await page.inputValue('#f-name'), await page.inputValue('#f-net'), await page.inputValue('#f-place')], ['Chili powder', '88', 'Spice drawer, back row'],
+    'Cancel on the question lost what was typed');
+  assert.equal(await page.evaluate(() => window.__larder.ledger.doc('items', 'chili-powder')), null, 'Cancel on the question saved');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('dialog[open] >> text=Ounces or grams?');
+  await question.locator('text=Use 88 g').click();
   await page.waitForSelector('.tape >> text=Chili powder');
   assert.deepEqual(await page.evaluate(() => { const d = window.__larder.ledger.doc('items', 'chili-powder'); return [d.netG, d.netUnit]; }), [88, 'g'],
     '88 typed with oz beside it was saved as 2494.8 g without asking');
@@ -200,8 +226,10 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.click('#app >> text=Edit');
   await page.fill('#f-tare', 'about 45');
   await page.click('dialog >> button[type=submit]');
-  await page.waitForSelector('.toast.show >> text=Empty jar weight: a number, like 196.');
+  await page.waitForSelector('dialog[open] .sheet-msg >> text=Empty jar weight: a number, like 196.');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'f-tare');
   assert.equal(await tareNow(), 45.5);
+  await page.click('dialog[open] >> text=Cancel');
   // a jar whose net weight is wrong: Pinch's weighing says so instead of 100%
   await page.goto(base + '?demo#oregano');
   await page.evaluate(() => { const { ledger, render } = window.__larder; ledger.put('items', { ...ledger.doc('items', 'oregano'), netG: 3.1 });
@@ -400,7 +428,8 @@ async function secondDevice({ ctx, base, assert }) {
     await p.evaluate(() => { const m = window.__larder.ledger.m('items'); m.since = 0; m.listed = false; });
     await p.fill('#f-name', 'Cumin');
     await p.click('dialog >> button[type=submit]');
-    await p.waitForSelector('.toast.show >> text=Still loading from the ledger. Try again in a moment.');
+    await p.waitForSelector('dialog[open] .sheet-msg >> text=Still loading from the ledger. Try again in a moment.');
+    assert.equal(await p.inputValue('dialog[open] #f-name'), 'Cumin', 'the refused Save lost what was typed');
     assert.equal(google.store['larder.items'].cumin, undefined, 'saved over the sheet before the ledger answered');
     assert.deepEqual(errors, [], 'errors on the laptop');
   } finally { await laptop.close(); }
