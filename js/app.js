@@ -200,7 +200,8 @@ function renderItem(it) {
       : justNow ? h('div', { class: 'notice ok', role: 'status', style: done.h ? `min-height:${done.h}px` : null },
         h('p', {}, h('b', {}, 'Restocked.'), done.said == null ? ' Checking the shopping list…' : done.said ? ' ' + done.said : '')) : null,
     jar ? h('section', { class: 'card jar' },
-      s.left && overNet(it, s.left) ? [h('p', { class: 'notice warn' }, `Pinch sees ${Math.round(s.left.g)} g in a jar labelled ${it.netG} g: check the net weight in Edit.`),
+      // over the label's weight: the net weight or the empty jar's (one from "It was full" on a part-used jar) is wrong
+      s.left && overNet(it, s.left) ? [h('p', { class: 'notice warn' }, `Pinch sees ${Math.round(s.left.g)} g in a jar labelled ${it.netUnit === 'oz' ? `${ozText(it.netG)} oz (${it.netG} g)` : it.netG + ' g'}: check the net weight and the empty jar's weight in Edit.`),
         h('p', { class: 'muted' }, `Weighed on Pinch ${stampText(when(s.w))}.`)]
       : s.left ? [h('div', { class: 'big' }, h('b', {}, s.left.pct + '%'), h('span', {}, ` left · ${s.left.g} g of ${it.netG} g`)),
         h('div', { class: 'meter ' + (isLow(it, s.left.pct) ? 'warn' : '') }, h('i', { style: `width:${s.left.pct}%` })),

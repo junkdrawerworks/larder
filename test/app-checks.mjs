@@ -195,8 +195,12 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.evaluate(() => { const { ledger, render } = window.__larder; ledger.put('items', { ...ledger.doc('items', 'oregano'), netG: 3.1 });
     ledger.put('weighs', { id: 'w6', item: 'oregano', gross: 282.4, at: Date.now() - 60000 }); render(); });
   await page.waitForSelector('.jar .notice.warn');
-  assert.equal(await page.locator('.jar .notice.warn').textContent(), 'Pinch sees 86 g in a jar labelled 3.1 g: check the net weight in Edit.');
+  assert.equal(await page.locator('.jar .notice.warn').textContent(), 'Pinch sees 86 g in a jar labelled 3.1 g: check the net weight and the empty jar\'s weight in Edit.');
   assert.equal(await page.locator('.jar .big').count(), 0, 'it read 100%');
+  await page.evaluate(() => { const { ledger, render } = window.__larder; ledger.put('items', { ...ledger.doc('items', 'oregano'), netG: 28.3, netUnit: 'oz', tareG: 120 }); render(); });
+  await page.waitForSelector('.jar .notice.warn >> text=labelled 1 oz (28.3 g)');
+  assert.equal(await page.locator('.jar .notice.warn').textContent(), 'Pinch sees 162 g in a jar labelled 1 oz (28.3 g): check the net weight and the empty jar\'s weight in Edit.',
+    'the line gives the label\'s grams for a jar entered in ounces');
   await ledgerChecks({ page, ctx, base, assert, problems });
   await secondDevice({ ctx, base, assert });
   await stickerPage({ ctx, base, assert });
