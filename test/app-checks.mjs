@@ -124,6 +124,49 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await ledgerChecks({ page, ctx, base, assert, problems });
   await secondDevice({ ctx, base, assert });
   await stickerPage({ ctx, base, assert });
+  await restockLeave({ ctx, base, assert });
+}
+
+// Restocked, then the tab closed a second later (swiped away) while Google takes 3 s to answer: the take-back went with
+// the restock, so Home Assistant's next pull doesn't add it. And an entry an older phone left waiting from before a
+// restock is taken back when Larder next opens.
+async function restockLeave({ ctx, base, assert }) {
+  const { DemoLedger } = await import(new URL('../js/kit/ledger.js', import.meta.url));
+  const listed = Date.now() - 86400000;
+  const google = new DemoLedger({ 'larder.items': [{ id: 'rice', kind: 'stock', name: 'Rice', state: 'out', stateAt: listed }],
+    'larder.queue': [{ id: 'q3', item: 'rice', text: 'Rice', why: 'out', at: listed, synced: false }] });
+  let wait = 0;
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    await phone.route('https://script.google.com/**', async route => {
+      const body = JSON.parse(route.request().postData() || '{}');
+      const answer = google.handle(body);                  // read and written when it arrives, answered later
+      if (wait) await new Promise(r => setTimeout(r, wait));
+      try { await route.fulfill({ contentType: 'application/json', body: JSON.stringify(answer) }); } catch {}   // the tab is gone
+    });
+    await phone.addInitScript(() => { try { localStorage.getItem('larder.ledger') || localStorage.setItem('larder.ledger',
+      JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); } catch {} });
+    let p = await phone.newPage();
+    await p.goto(base + '#rice');
+    await p.waitForSelector('.notice.warn >> text=Out.');
+    await p.waitForFunction(() => /^(Up to date|Saved|Connected)$/.test(document.querySelector('#sync').textContent));
+    wait = 3000;
+    await p.click('text=Restocked');
+    await p.waitForTimeout(1000);
+    await p.close();
+    assert.equal(google.store['larder.queue'].q3._deleted, true, 'restocked, the tab closed, and Home Assistant would still add it');
+    assert.equal(google.store['larder.items'].rice.state, 'ok');
+    // an older phone restocked tea and left its entry waiting: the next Larder to open takes it back
+    wait = 0;
+    google.handle({ op: 'put', app: 'larder', coll: 'items', id: 'tea', doc: { kind: 'stock', name: 'Tea', state: 'ok', stateAt: Date.now() - 60000 } });
+    google.handle({ op: 'put', app: 'larder', coll: 'queue', id: 'qt9', doc: { item: 'tea', text: 'Tea', why: 'low', at: listed, synced: false } });
+    p = await phone.newPage();
+    await p.goto(base);
+    await p.waitForFunction(() => window.__larder.ledger.gone('queue', 'qt9') && window.__larder.ledger.pending === 0, null, { timeout: 10000 }).catch(() => {});
+    assert.equal(google.store['larder.queue'].qt9._deleted, true, 'an entry left waiting from before the restock still goes to Home Assistant');
+    assert.equal(google.store['larder.items'].tea.state, 'ok');
+    await p.close();
+  } finally { await phone.close(); }
 }
 
 // A phone that synced earlier (so Make it shows at once from its copy) taps a sticker another device has just set up as
@@ -234,12 +277,15 @@ async function ledgerChecks({ page, ctx, base, assert, problems }) {
   const listed = Date.now() - 86400000;
   const google = new DemoLedger({ 'larder.items': [{ id: 'coffee', kind: 'stock', name: 'Coffee beans', state: 'low', stateAt: listed }],
     'larder.queue': [{ id: 'qc1', item: 'coffee', text: 'Coffee beans', why: 'low', at: listed, synced: false }] });
-  let up = true, slow = 0;                    // slow: Google takes this long to answer a list
+  // slow: Google takes this long to answer a list (it reads the sheet when the request arrives, so a list sent just
+  // before a batch reads the sheet as it was); late: it reads the sheet only when it answers
+  let up = true, slow = 0, late = false;
   await ctx.route('https://script.google.com/**', async route => {
     if (!up) return route.abort('internetdisconnected');
     const body = JSON.parse(route.request().postData() || '{}');
+    const read = late && body.op === 'list' ? null : google.handle(body);
     if (slow && body.op === 'list') await new Promise(r => setTimeout(r, slow));
-    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(body)) });
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(read || google.handle(body)) });
   });
   await page.goto(base);
   await page.evaluate(() => { localStorage.clear(); localStorage.setItem('larder.ledger', JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); });
@@ -274,13 +320,28 @@ async function ledgerChecks({ page, ctx, base, assert, problems }) {
   await synced();
   assert.deepEqual([await waitingHere('oil'), await waitingHere('aa')], [['qo1'], ['qa1']]);
   put('queue', 'qo1', { item: 'oil', text: 'Olive oil', why: 'low', at: listed, synced: true });     // Home Assistant's pull
-  // the sticker's tapped, and Restocked pressed before Google has answered: not 'taken off', and its row stays
+  // the sticker's tapped, and Restocked pressed before Google has answered: the take-back goes at once (harmless: Home
+  // Assistant has it), and the sheet, asked in the same moment, says it was added, so not 'taken off'
   slow = 1000;
   await page.goto('about:blank'); await page.goto(base + '#oil');
   await page.click('text=Restocked');
   await page.waitForSelector(".toast.show >> text=Restocked. Tick it off Home Assistant's list too.", { timeout: 10000 });
   await synced();
-  assert.notEqual(google.store['larder.queue'].qo1._deleted, true, 'an entry Home Assistant has was taken back');
+  const waitingThere = id => Object.values(google.store['larder.queue']).filter(q => q.item === id && !q._deleted && !q.synced).length;
+  assert.deepEqual([google.store['larder.items'].oil.state, waitingThere('oil')], ['ok', 0]);
+  // the same, with the sheet read only after the take-back reached it: it can't say, so neither does the toast
+  put('items', 'flour', { kind: 'stock', name: 'Flour', state: 'low', stateAt: listed });
+  put('queue', 'qf1', { item: 'flour', text: 'Flour', why: 'low', at: listed, synced: false });
+  slow = 0;
+  await page.goto('about:blank'); await page.goto(base + '#flour');
+  await synced();
+  put('queue', 'qf1', { item: 'flour', text: 'Flour', why: 'low', at: listed, synced: true });     // Home Assistant's pull
+  slow = 1000; late = true;
+  await page.goto('about:blank'); await page.goto(base + '#flour');
+  await page.click('text=Restocked');
+  await page.waitForSelector(".toast.show >> text=Restocked. If it's on Home Assistant's list, tick it off there.", { timeout: 10000 });
+  late = false;
+  await synced();
   // renamed before Google has answered: the entry Home Assistant has isn't sent to it again under the new name
   put('queue', 'qa1', { item: 'aa', text: 'AA batteries', why: 'out', at: listed, synced: true });
   await page.goto('about:blank'); await page.goto(base + '#aa');

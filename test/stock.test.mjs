@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow } from '../js/stock.js';
+import { grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -103,4 +103,16 @@ test("Pinch's list entry marks a jar low only when it came after the jar's last 
   assert.equal(pinchLow(remade, [{ ...later, why: 'low' }]), null, 'only Pinch entries');
   assert.equal(pinchLow(remade, [{ ...later, _deleted: true }]), null, 'taken back');
   assert.equal(pinchLow(remade, [{ ...later, at: 1, _updated: Date.parse('2026-12-01T12:00:00Z') }]).id, 'q2', 'no clock: when the ledger got it');
+});
+test('entries left waiting from before the last restock are taken back', () => {
+  const rice = { id: 'rice', state: 'ok', stateAt: 2000 };
+  const q = [{ id: 'q1', item: 'rice', at: 1000, synced: false },                // before the restock: left behind
+             { id: 'q2', item: 'rice', at: 2500, synced: false },                // after it (another phone marked it since)
+             { id: 'q3', item: 'rice', at: 900, synced: true },                  // Home Assistant has it: nothing to take
+             { id: 'q4', item: 'rice', at: 800, synced: false, _deleted: true },
+             { id: 'q5', item: 'tea', at: 1000, synced: false },
+             { id: 'q6', item: 'rice', at: 1, _updated: 1500, synced: false }]; // Pinch with no clock, before the restock
+  assert.deepEqual(leftovers(rice, q).map(x => x.id), ['q1', 'q6']);
+  assert.deepEqual(leftovers({ ...rice, state: 'low' }, q), [], 'on the list: they are its entries');
+  assert.deepEqual(leftovers({ id: 'rice', state: 'ok' }, q), [], 'no stateAt: nothing to go by');
 });

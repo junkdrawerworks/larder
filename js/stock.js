@@ -92,6 +92,12 @@ export function pinchLow(item, queue) {
   const mine = queue.filter(q => q.why === 'pinch' && q.item === item.id && !q._deleted && when(q) > (item.stateAt || 0));
   return mine.sort((a, b) => when(b) - when(a))[0] || null;
 }
+// Entries still waiting for Home Assistant from before the item was last restocked (or made): a phone that restocked it
+// and was closed before its take-back went, or an older Larder, left them. They're taken back when Larder next loads.
+export function leftovers(item, queue) {
+  if ((item.state || 'ok') !== 'ok') return [];
+  return queue.filter(q => q.item === item.id && !q.synced && !q._deleted && when(q) < (item.stateAt || 0));
+}
 // This item's list entries, when it's restocked: those still waiting for Home Assistant (taken back), and those Home
 // Assistant has already added since the item went on the list (to be ticked off there).
 export function onTheList(item, queue) {

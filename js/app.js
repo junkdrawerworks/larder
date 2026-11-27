@@ -4,7 +4,7 @@ import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, d
 import { Ledger, watchConnectLinks, refusal, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, grams, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow } from './stock.js';
+import { TYPES, grams, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -76,9 +76,9 @@ function renderHome() {
 }
 
 // ---------------------------------------------------------------- one item
-async function mark(it, state, why) {
+function mark(it, state, why) {
   if (state === 'ok') return restock(it);
-  if (restocking[it.id]) { await restocking[it.id]; it = item(it.id) || it; }   // a quick second press waits for it
+  it = item(it.id) || it;
   const now = Date.now();
   const entry = queueEntry(it, queue(), why, newId(6), now);
   if (entry) ledger.put('queue', entry);
@@ -99,28 +99,46 @@ async function sent(ids) {
   for (let i = 0; i < 3 && left(); i++) if (!await ledger.flush()) return false;
   return !left();
 }
+// This item's list entries as the sheet has them now, or null with no answer in 8 s.
+function onSheet(id) {
+  const ask = ledger.call({ op: 'list', app: 'larder', coll: 'queue', since: 0, match: { item: id } }).then(j => j.docs || [], () => null);
+  return Promise.race([ask, new Promise(r => setTimeout(() => r(null), 8000))]);
+}
 
-// Restocked, or a new jar: off the list. An entry Home Assistant hasn't fetched yet is taken back (it skips deleted
-// ones); one it has already added stays on its list until it's ticked off there. Which it was is only known once the
-// sheet has answered, so the toast says it then.
-const restocking = {};   // item id: a restock still waiting on the sheet
+// Restocked, or a new jar: off the list. The entries this copy has waiting for Home Assistant are taken back at once,
+// in the same save as the item, and sent straight away, so a tab closed a moment later has still sent them (Home
+// Assistant skips deleted entries; taking back one it had already added does no harm). Whether it had is only known
+// from the sheet, asked in the same moment, before the take-back reaches it, so the toast says that once it answers.
 function restock(it) {
   it = item(it.id) || it;
-  ledger.put('items', it.kind === 'jar' ? newJar(it) : { ...it, state: 'ok', stateAt: Date.now() });
+  const was = onTheList(it, queue()), now = Date.now();
+  const doc = it.kind === 'jar' ? newJar(it, now) : { ...it, state: 'ok', stateAt: now };
+  ledger.put('items', doc);
+  for (const q of was.unsent) ledger.del('queue', q.id);
+  const asked = onSheet(it.id);
+  ledger.flush();
   buzz(60);
   toast('Restocked.');
   render();
-  const p = restocking[it.id] = offTheList(it).finally(() => { if (restocking[it.id] === p) delete restocking[it.id]; });
-  return p;
+  return offTheList(it, doc, was, asked);
 }
-async function offTheList(it) {
-  const fresh = await upToDate();
-  const { unsent, added } = onTheList(it, queue());
-  for (const q of unsent) ledger.del('queue', q.id);
-  const gone = unsent.length > 0 && fresh && await sent(unsent.map(q => q.id));
-  if (fresh && added.length) toast('Restocked. Tick it off Home Assistant\'s list too.');
+async function offTheList(it, doc, was, asked) {
+  const rows = await asked;
+  const still = () => { const x = item(it.id); return !!x && (x.state || 'ok') === 'ok' && x.stateAt === doc.stateAt; };
+  if (!still()) return;                              // marked again since: this answer is out of date
+  const taken = new Set(was.unsent.map(q => q.id));
+  let had = was.added.length > 0, unsure = false;
+  for (const q of rows || []) {
+    if (!taken.has(q.id) && q.item !== it.id) continue;          // another item's (a deleted row carries no item)
+    if (q._deleted) { if (taken.has(q.id)) unsure = true; }        // read after the take-back landed: who had it?
+    else if (q.synced) { if (taken.has(q.id) || when(q) >= (it.stateAt || 0)) had = true; }
+    else if (!taken.has(q.id)) { ledger.del('queue', q.id); taken.add(q.id); }   // waiting, and not in this copy yet
+  }
+  if (!taken.size && !had) return;
+  const gone = !!rows && taken.size > 0 && !unsure && await sent([...taken]);
+  if (had) toast('Restocked. Tick it off Home Assistant\'s list too.');
   else if (gone) toast('Restocked. Taken off the list before Home Assistant got it.');
-  else if (unsent.length || added.length) toast('Restocked. If it\'s on Home Assistant\'s list, tick it off there.');
+  else toast('Restocked. If it\'s on Home Assistant\'s list, tick it off there.');
 }
 
 function renderItem(it) {
@@ -231,10 +249,13 @@ window.addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
 ledger.on(() => { const st = $('#sync'); if (st) { st.className = 'sync ' + ledger.state; st.textContent = ledger.statusText(); } });
 render();
 // Pinch adds a list entry itself when a jar weighs in low; mark that jar low here, once.
+// And an entry left waiting from before the item's last restock (the phone that restocked it was closed before its
+// take-back went) is taken back, before Home Assistant's next pull adds it.
 function reconcile() {
   for (const it of items()) {
     const q = pinchLow(it, queue());
     if (q) ledger.put('items', { ...it, state: 'low', stateAt: when(q) });
+    else for (const old of leftovers(it, queue())) ledger.del('queue', old.id);
   }
 }
 ledger.keepUp(['items', 'weighs', 'queue'], () => { reconcile(); render(); });
