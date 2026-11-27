@@ -43,6 +43,8 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.fill('#f-net', '1.5 oz');
   await page.click('dialog >> button[type=submit]');
   await page.waitForSelector('.tape >> text=Garam masala');
+  assert.match(await page.locator('.jar').textContent(), /Bought today/, 'a jar bought today');
+  assert.doesNotMatch(await page.locator('.jar').textContent(), /today old/);
   await page.evaluate(() => { window.__larder.ledger.put('weighs', { id: 'w9', item: 'garam', gross: 230.5, at: Date.now() + 1000 }); window.__larder.render(); });
   await page.click('text=It was full: use 230.5 g');
   await page.waitForSelector('.jar .big >> text=100%');

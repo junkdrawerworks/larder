@@ -1,6 +1,6 @@
 // Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
 // and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
-import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, stampText, today, buzz } from './kit/ui.js';
+import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz } from './kit/ui.js';
 import { Ledger, watchConnectLinks, refusal } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
@@ -53,7 +53,7 @@ function renderHome() {
   }
   const row = it => {
     const s = it.kind === 'jar' ? jarState(it) : null;
-    const sub = [it.place, s?.age ? ageText(it.bought) + ' old' : null].filter(Boolean).join(' · ');
+    const sub = [it.place, s?.age ? (daysSince(it.bought) < 1 ? 'bought today' : ageText(it.bought) + ' old') : null].filter(Boolean).join(' · ');
     return h('li', {}, h('a', { class: 'row', href: '#' + it.id },
       h('span', { class: 'main' }, h('span', { class: 't' }, it.name), sub ? h('span', { class: 's' }, sub) : null),
       s?.age && s.age.state !== 'fresh' ? h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]) : null,
@@ -96,7 +96,7 @@ function renderItem(it) {
         h('div', { class: 'meter ' + (isLow(it, s.left.pct) ? 'warn' : '') }, h('i', { style: `width:${s.left.pct}%` })),
         h('p', { class: 'muted' }, `Weighed on Pinch ${stampText(s.w.at)}.`)]
         : h('p', { class: 'muted' }, s.w ? `Pinch weighed it at ${s.w.gross} g, but the empty jar's weight isn't known yet.` : 'Not weighed since it was bought. Set it on Pinch.'),
-      s.age ? h('p', {}, h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]), ` Bought ${dayText(it.bought)} · ${ageText(it.bought)} old`) : h('p', { class: 'muted' }, 'No purchase date.'),
+      s.age ? h('p', {}, h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]), daysSince(it.bought) < 1 ? ' Bought today' : ` Bought ${dayText(it.bought)} · ${ageText(it.bought)} old`) : h('p', { class: 'muted' }, 'No purchase date.'),
       !t && s.w && it.netG ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => { ledger.put('items', { ...it, fullG: s.w.gross }); toast('Full weight set.'); render(); } }, `It was full: use ${s.w.gross} g`)) : null,
       h('dl', { class: 'facts' },
         it.netG ? [h('dt', {}, 'Net weight'), h('dd', {}, it.netG + ' g')] : null,
