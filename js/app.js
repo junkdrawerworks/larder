@@ -151,7 +151,7 @@ function answered(it, kind) {
 // Restocked, or a new jar: off the list. The entries this copy has waiting for Home Assistant are taken back at once,
 // in the same save as the item, and sent straight away, so a tab closed a moment later has still sent them (Home
 // Assistant skips deleted entries; taking back one it had already added does no harm). Whether it had is only known
-// from the sheet, asked in the same moment, before the take-back reaches it, so the toast says that once it answers.
+// from the sheet, asked in the same moment, before the take-back reaches it, so that's said once the sheet answers.
 function restock(it) {
   it = item(it.id) || it;
   const was = onTheList(it, queue()), now = Date.now();
