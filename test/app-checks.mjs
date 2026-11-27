@@ -263,6 +263,8 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await stickerPage({ ctx, base, assert });
   // Back from an item 40 rows down lands where the list was
   const { backKeepsPlace } = await import('./kit-checks.mjs');
+  // every link, button and card header on the sample's screens is a 44 px target (the On the list links are mended with the list as rows)
+  await (await import('./kit-checks.mjs')).targetsAudit({ browser: ctx.browser(), base, assert, hashes: ['', '#coffee', '#smoked-paprika', '#garam', '#oregano', '#nothing'], skip: 'section.card ul.plain a' });
   await backKeepsPlace({ browser: ctx.browser(), base, assert, app: 'larder', colls: { weighs: [], queue: [],
     items: Array.from({ length: 50 }, (_, i) => ({ id: `thing-${i + 1}`, kind: 'stock', name: `Thing ${String(i + 1).padStart(2, '0')}`, place: 'Pantry', state: 'ok', stateAt: 1e12 })) } });
   await restockLeave({ ctx, base, assert });
