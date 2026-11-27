@@ -305,7 +305,7 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   if (jar) unitBeside();
   const v = await asked;
   if (!v) return;
-  if (v.__danger) { if (await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.', 'Delete')) { ledger.del('items', it.id); go('#'); } return; }
+  if (v.__danger) { if (await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.', 'Delete', { danger: true })) { ledger.del('items', it.id); go('#'); } return; }
   // made from a sticker's page, and the item came in from the ledger while the sheet was open: keep that one
   if (!it && presetId && item(presetId)) { toast(`There's already ${item(presetId).name} on this sticker.`, 'bad'); go('#' + presetId); render(); return; }
   const doc = made(v, ready), id = doc.id;
