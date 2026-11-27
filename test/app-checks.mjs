@@ -190,6 +190,18 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.waitForSelector('.tape >> text=Chili powder');
   assert.deepEqual(await page.evaluate(() => { const d = window.__larder.ledger.doc('items', 'chili-powder'); return [d.netG, d.netUnit]; }), [88, 'g'],
     '88 typed with oz beside it was saved as 2494.8 g without asking');
+  // the empty jar's weight takes a comma for the decimal point, as the net weight does, and one that isn't a number is said
+  const tareNow = () => page.evaluate(() => window.__larder.ledger.doc('items', 'chili-powder').tareG);
+  await page.click('#app >> text=Edit');
+  await page.fill('#f-tare', '45,5');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('.facts >> text=45.5 g');
+  assert.equal(await tareNow(), 45.5, 'an empty jar weight typed with a comma was dropped');
+  await page.click('#app >> text=Edit');
+  await page.fill('#f-tare', 'about 45');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('.toast.show >> text=Empty jar weight: a number, like 196.');
+  assert.equal(await tareNow(), 45.5);
   // a jar whose net weight is wrong: Pinch's weighing says so instead of 100%
   await page.goto(base + '?demo#oregano');
   await page.evaluate(() => { const { ledger, render } = window.__larder; ledger.put('items', { ...ledger.doc('items', 'oregano'), netG: 3.1 });

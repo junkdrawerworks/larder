@@ -4,7 +4,7 @@ import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayTex
 import { Ledger, watchConnectLinks, refusal, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers } from './stock.js';
+import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -257,10 +257,12 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   const v = await asked;
   if (!v) return;
   if (v.__danger) { if (await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.', 'Delete')) { ledger.del('items', it.id); go('#'); } return; }
-  let net = null, netUnit = v.netUnit === 'g' ? 'g' : 'oz';
+  let net = null, netUnit = v.netUnit === 'g' ? 'g' : 'oz', tareG = null;
   if (jar) {
     net = v.net === '' ? null : netGrams(v.net, netUnit);
     if (v.net && net == null) { toast('Net weight: a number, like 3.12.', 'bad'); return; }
+    tareG = v.tare.trim() === '' ? null : netGrams(v.tare, 'g');   // grams, a comma for the decimal point as in the net weight
+    if (v.tare.trim() && tareG == null) { toast('Empty jar weight: a number, like 196.', 'bad'); return; }
     if (/oz/i.test(v.net)) netUnit = 'oz'; else if (/g/i.test(v.net)) netUnit = 'g';
     if (it?.netG && v.net === netWas && netUnit === unitWas) net = it.netG;   // as it was: no drift through ounces
     const oz = net !== it?.netG ? ouncesInstead(v.net, netUnit) : null;
@@ -286,7 +288,7 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   const id = it?.id || presetId || uniqueSlug(v.name, new Set(ledger.docs('items').map(x => x.id)));
   // a new item starts now: a Pinch entry from before it (an item deleted and made again) isn't its
   const doc = { ...(it || { state: 'ok', stateAt: Date.now() }), id, kind, name: v.name, place: v.place, buy: v.buy, note: v.note };
-  if (jar) Object.assign(doc, { type: v.type, netG: net, netUnit, bought: v.bought, tareG: grams(v.tare), lowPct: Number(v.low) || 20 });
+  if (jar) Object.assign(doc, { type: v.type, netG: net, netUnit, bought: v.bought, tareG, lowPct: Number(v.low) || 20 });
   ledger.put('items', doc);
   go('#' + id); render();
   // An entry still waiting for Home Assistant goes on its list under the new name, but only if the sheet, asked now,
