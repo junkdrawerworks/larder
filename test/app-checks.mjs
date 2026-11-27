@@ -21,17 +21,31 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.waitForSelector('.jar .big');
   assert.match(await page.locator('.jar').innerText(), /19%[\s\S]*fading/i);
   // a shelf: the last one opened goes on the list, once
+  const unsent = id => page.evaluate(id => window.__larder.ledger.docs('queue').filter(q => q.item === id && !q.synced).map(q => q.text), id);
   await page.goto(base + '?demo#coffee');
   await page.click('text=Opened the last one');
   await page.waitForSelector('.toast.show >> text=On the list');
   await page.waitForSelector('.notice.warn >> text=Out.');
   assert.equal(await page.evaluate(() => window.__larder.ledger.docs('queue').filter(q => q.item === 'coffee').length), 1);
+  // renamed while it waits for Home Assistant: the list gets the new name
+  await page.click('#app >> text=Edit');
+  await page.fill('#f-buy', 'Coffee beans, 5 lb bag');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('text=On the list as: Coffee beans, 5 lb bag');
+  assert.deepEqual(await unsent('coffee'), ['Coffee beans, 5 lb bag'], 'the waiting entry kept the old name');
+  // restocked before Home Assistant fetched it (a mis-tap put right): it's taken back
   await page.click('text=Restocked');
+  await page.waitForSelector('.toast.show >> text=Restocked. Taken off the list before Home Assistant got it.');
   await page.waitForSelector('text=Opened the last one');
+  assert.deepEqual(await unsent('coffee'), [], 'a restocked item still waits to go on the list');
   await page.click('text=Write sticker');
   await page.waitForFunction(() => window.__nfc.writes[0] === 'https://tag.junkdrawer.works/p/coffee');
   await page.waitForFunction(() => /^Written [A-Z][a-z]{2} \d{1,2}, \d{4}\.$/.test(document.querySelector('.nfc .state')?.textContent || ''));
   assert.equal(await page.locator('.nfc > .msg:last-child').textContent(), 'Written. Tap it with the phone to check it opens this page.');
+  // one Home Assistant already added, put on the list in the sample on Nov 24
+  await page.goto(base + '?demo#hvac-filters');
+  await page.click('text=Restocked');
+  await page.waitForSelector(".toast.show >> text=Restocked. Tick it off Home Assistant's list too.");
   // a jar Pinch put on the list, then a new jar bought: the old jar's weighing and purchase date go
   await page.goto(base + '?demo#cumin');
   await page.waitForSelector('.jar .big');
@@ -44,12 +58,14 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.waitForSelector('.notice.warn >> text=Running low.');
   assert.match(await page.locator('.jar .big').innerText(), /^14%/);
   await page.click('text=Bought a new jar');
+  await page.waitForSelector('.toast.show >> text=Restocked. Taken off the list before Home Assistant got it.');
   await page.waitForSelector('text=Empty: put it on the list');
   let jar = await page.locator('.jar').innerText();
   assert.match(jar, /Not weighed since it was bought\. Set it on Pinch\./, 'the old jar\'s weighing still shows');
   assert.match(jar, /Bought today/);
   assert.match(jar, /Empty jar\s+196 g/, 'the empty jar weight was lost');
   assert.doesNotMatch(jar, /It was full/);
+  assert.deepEqual(await unsent('cumin'), []);
   // a new jar before the old one went on the list, the old one weighed an hour ago: the same, after a yes
   await page.goto(base + '?demo#oregano');
   await page.evaluate(() => { window.__larder.ledger.put('weighs', { id: 'w7', item: 'oregano', gross: 202.4, at: Date.now() - 3600000 }); window.__larder.render(); });
@@ -86,7 +102,9 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
 async function ledgerChecks({ page, ctx, base, assert, problems }) {
   const from = problems.length;
   const { DemoLedger } = await import(new URL('../js/kit/ledger.js', import.meta.url));
-  const google = new DemoLedger({ 'larder.items': [{ id: 'coffee', kind: 'stock', name: 'Coffee beans', state: 'low', stateAt: Date.now() - 86400000 }] });
+  const listed = Date.now() - 86400000;
+  const google = new DemoLedger({ 'larder.items': [{ id: 'coffee', kind: 'stock', name: 'Coffee beans', state: 'low', stateAt: listed }],
+    'larder.queue': [{ id: 'qc1', item: 'coffee', text: 'Coffee beans', why: 'low', at: listed, synced: false }] });
   let up = true;
   await ctx.route('https://script.google.com/**', route => (up
     ? route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(JSON.parse(route.request().postData() || '{}'))) })
@@ -102,6 +120,7 @@ async function ledgerChecks({ page, ctx, base, assert, problems }) {
   await tap.click('text=Restocked');
   await tap.waitForSelector('text=Opened the last one');
   await tap.waitForFunction(() => !/Saving/.test(document.querySelector('#sync').textContent));
+  assert.equal(google.store['larder.queue'].qc1._deleted, true, 'the entry Home Assistant hadn\'t fetched is still in the sheet');
   // the first tab shows it without a reload, and its next change doesn't put the old state back
   await page.waitForSelector('text=Opened the last one', { timeout: 5000 });
   await page.click('text=Edit');

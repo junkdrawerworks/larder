@@ -4,7 +4,7 @@ import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, d
 import { Ledger, watchConnectLinks, refusal } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, grams, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar } from './stock.js';
+import { TYPES, grams, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -72,20 +72,24 @@ function renderHome() {
 // ---------------------------------------------------------------- one item
 function mark(it, state, why) {
   if (state === 'ok') return restock(it);
-  const entry = queueEntry(it, queue(), why, newId(6));
+  const now = Date.now();
+  const entry = queueEntry(it, queue(), why, newId(6), now);
   if (entry) ledger.put('queue', entry);
-  ledger.put('items', { ...it, state, stateAt: Date.now() });
+  ledger.put('items', { ...it, state, stateAt: now });
   buzz(60);
   toast(entry ? 'On the list. Home Assistant picks it up within five minutes.' : 'Already on the list.');
   render();
 }
 
-// Restocked, or a new jar: off the list, and a new jar starts afresh.
+// Restocked, or a new jar: off the list. An entry Home Assistant hasn't fetched yet is taken back (it skips deleted
+// ones); one it has already added stays on its list until it's ticked off there.
 function restock(it) {
   it = item(it.id) || it;
+  const { unsent, added } = onTheList(it, queue());
+  for (const q of unsent) ledger.del('queue', q.id);
   ledger.put('items', it.kind === 'jar' ? newJar(it) : { ...it, state: 'ok', stateAt: Date.now() });
   buzz(60);
-  toast('Restocked.');
+  toast(unsent.length ? 'Restocked. Taken off the list before Home Assistant got it.' : added.length ? 'Restocked. Tick it off Home Assistant\'s list too.' : 'Restocked.');
   render();
 }
 
@@ -156,6 +160,8 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
     Object.assign(doc, { type: v.type, netG: net, bought: v.bought, tareG: tr, lowPct: Number(v.low) || 20 });
   }
   ledger.put('items', doc);
+  // an entry still waiting for Home Assistant goes on its list under the new name
+  for (const q of onTheList(doc, queue()).unsent) if (q.text !== (doc.buy || doc.name)) ledger.put('queue', { ...q, text: doc.buy || doc.name });
   go('#' + id); render();
 }
 

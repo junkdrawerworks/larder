@@ -84,3 +84,9 @@ export function queueEntry(item, queue, why, id, now = Date.now()) {
   if (queue.some(q => q.item === item.id && !q.synced && !q._deleted)) return null;
   return { id, item: item.id, text: item.buy || item.name, why, at: now, synced: false };
 }
+// This item's list entries, when it's restocked: those still waiting for Home Assistant (taken back), and those Home
+// Assistant has already added since the item went on the list (to be ticked off there).
+export function onTheList(item, queue) {
+  const mine = queue.filter(q => q.item === item.id && !q._deleted);
+  return { unsent: mine.filter(q => !q.synced), added: mine.filter(q => q.synced && when(q) >= (item.stateAt || 0)) };
+}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar } from '../js/stock.js';
+import { grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -80,4 +80,15 @@ test('Pinch with no clock yet: its weighings and list entries go by when the led
   assert.equal(latestWeighs([newer, untimed]).a, newer, 'in either order');
   assert.equal(jarWeigh({ id: 'a', jarAt: 450 }, [untimed, older]), untimed);
   assert.equal(jarWeigh({ id: 'a', jarAt: 550 }, [untimed, older]), null);
+});
+test('restocked: what is still on its way to the list, and what Home Assistant already added', () => {
+  const it = { id: 'aa', state: 'low', stateAt: 1000 };
+  const q = [{ id: 'q1', item: 'aa', synced: true, at: 10 },              // an earlier time it was on the list
+             { id: 'q2', item: 'aa', synced: false, at: 1000 },           // this time, not fetched yet
+             { id: 'q3', item: 'aa', synced: true, at: 1, _updated: 1500 }, // this time, from Pinch with no clock, added
+             { id: 'q4', item: 'aa', synced: false, _deleted: true },
+             { id: 'q5', item: 'bb', synced: false, at: 1200 }];
+  const { unsent, added } = onTheList(it, q);
+  assert.deepEqual([unsent.map(x => x.id), added.map(x => x.id)], [['q2'], ['q3']]);
+  assert.deepEqual(onTheList({ id: 'zz' }, q), { unsent: [], added: [] });
 });
