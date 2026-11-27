@@ -448,8 +448,8 @@ async function ledgerChecks({ page, ctx, base, assert, problems }) {
   await page.click('text=Restocked');
   await page.waitForSelector(".notice.ok >> text=Restocked. Tick it off Home Assistant's list too.", { timeout: 10000 });
   await synced();
-  const waitingThere = id => Object.values(google.store['larder.queue']).filter(q => q.item === id && !q._deleted && !q.synced).length;
-  assert.deepEqual([google.store['larder.items'].oil.state, waitingThere('oil')], ['ok', 0]);
+  assert.equal(google.store['larder.items'].oil.state, 'ok');
+  assert.equal(google.store['larder.queue'].qo1._deleted, true, 'Restocked didn\'t take back the entry it had waiting in the same save');
   // the same, with the sheet read only after the take-back reached it: it can't say, so neither does the toast
   put('items', 'flour', { kind: 'stock', name: 'Flour', state: 'low', stateAt: listed });
   put('queue', 'qf1', { item: 'flour', text: 'Flour', why: 'low', at: listed, synced: false });
