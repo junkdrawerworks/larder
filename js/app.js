@@ -71,8 +71,9 @@ function renderHome() {
 }
 
 // ---------------------------------------------------------------- one item
-function mark(it, state, why) {
+async function mark(it, state, why) {
   if (state === 'ok') return restock(it);
+  if (restocking[it.id]) { await restocking[it.id]; it = item(it.id) || it; }   // a quick second press waits for it
   const now = Date.now();
   const entry = queueEntry(it, queue(), why, newId(6), now);
   if (entry) ledger.put('queue', entry);
@@ -82,16 +83,39 @@ function mark(it, state, why) {
   render();
 }
 
+// The list as the sheet has it now: true once a sync has come back, false if none does in 8 s (no signal). This
+// phone's copy can be minutes old (a sticker tap opens the page from it), and Home Assistant may have fetched an
+// entry since.
+const upToDate = () => Promise.race([ledger.sync(['queue']), new Promise(r => setTimeout(() => r(false), 8000))]);
+// Sends what's waiting now, and says whether these queue writes reached the sheet (a send already on its way when
+// they were made goes without them, so up to three tries).
+async function sent(ids) {
+  const left = () => ledger.waiting('queue').some(id => ids.includes(id));
+  for (let i = 0; i < 3 && left(); i++) if (!await ledger.flush()) return false;
+  return !left();
+}
+
 // Restocked, or a new jar: off the list. An entry Home Assistant hasn't fetched yet is taken back (it skips deleted
-// ones); one it has already added stays on its list until it's ticked off there.
+// ones); one it has already added stays on its list until it's ticked off there. Which it was is only known once the
+// sheet has answered, so the toast says it then.
+const restocking = {};   // item id: a restock still waiting on the sheet
 function restock(it) {
   it = item(it.id) || it;
-  const { unsent, added } = onTheList(it, queue());
-  for (const q of unsent) ledger.del('queue', q.id);
   ledger.put('items', it.kind === 'jar' ? newJar(it) : { ...it, state: 'ok', stateAt: Date.now() });
   buzz(60);
-  toast(unsent.length ? 'Restocked. Taken off the list before Home Assistant got it.' : added.length ? 'Restocked. Tick it off Home Assistant\'s list too.' : 'Restocked.');
+  toast('Restocked.');
   render();
+  const p = restocking[it.id] = offTheList(it).finally(() => { if (restocking[it.id] === p) delete restocking[it.id]; });
+  return p;
+}
+async function offTheList(it) {
+  const fresh = await upToDate();
+  const { unsent, added } = onTheList(it, queue());
+  for (const q of unsent) ledger.del('queue', q.id);
+  const gone = unsent.length > 0 && fresh && await sent(unsent.map(q => q.id));
+  if (fresh && added.length) toast('Restocked. Tick it off Home Assistant\'s list too.');
+  else if (gone) toast('Restocked. Taken off the list before Home Assistant got it.');
+  else if (unsent.length || added.length) toast('Restocked. If it\'s on Home Assistant\'s list, tick it off there.');
 }
 
 function renderItem(it) {
@@ -162,9 +186,14 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
     Object.assign(doc, { type: v.type, netG: net, bought: v.bought, tareG: tr, lowPct: Number(v.low) || 20 });
   }
   ledger.put('items', doc);
-  // an entry still waiting for Home Assistant goes on its list under the new name
-  for (const q of onTheList(doc, queue()).unsent) if (q.text !== (doc.buy || doc.name)) ledger.put('queue', { ...q, text: doc.buy || doc.name });
   go('#' + id); render();
+  // An entry still waiting for Home Assistant goes on its list under the new name, but only if the sheet, asked now,
+  // says it's still waiting: rewriting one Home Assistant has fetched would have it added again. No answer, no change.
+  const text = doc.buy || doc.name, renamed = () => onTheList(doc, queue()).unsent.filter(q => q.text !== text);
+  if (!renamed().length || !await upToDate()) return;
+  const ids = renamed().map(q => q.id);
+  for (const q of renamed()) ledger.put('queue', { ...q, text });
+  sent(ids);
 }
 
 // ---------------------------------------------------------------- frame

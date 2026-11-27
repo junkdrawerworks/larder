@@ -32,6 +32,8 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.fill('#f-buy', 'Coffee beans, 5 lb bag');
   await page.click('dialog >> button[type=submit]');
   await page.waitForSelector('text=On the list as: Coffee beans, 5 lb bag');
+  await page.waitForFunction(() => window.__larder.ledger.docs('queue').some(q => q.item === 'coffee' && q.text === 'Coffee beans, 5 lb bag'), null, { timeout: 3000 })
+    .catch(() => {});
   assert.deepEqual(await unsent('coffee'), ['Coffee beans, 5 lb bag'], 'the waiting entry kept the old name');
   // restocked before Home Assistant fetched it (a mis-tap put right): it's taken back
   await page.click('text=Restocked');
@@ -109,10 +111,13 @@ async function ledgerChecks({ page, ctx, base, assert, problems }) {
   const listed = Date.now() - 86400000;
   const google = new DemoLedger({ 'larder.items': [{ id: 'coffee', kind: 'stock', name: 'Coffee beans', state: 'low', stateAt: listed }],
     'larder.queue': [{ id: 'qc1', item: 'coffee', text: 'Coffee beans', why: 'low', at: listed, synced: false }] });
-  let up = true;
-  await ctx.route('https://script.google.com/**', route => (up
-    ? route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(JSON.parse(route.request().postData() || '{}'))) })
-    : route.abort('internetdisconnected')));
+  let up = true, slow = 0;                    // slow: Google takes this long to answer a list
+  await ctx.route('https://script.google.com/**', async route => {
+    if (!up) return route.abort('internetdisconnected');
+    const body = JSON.parse(route.request().postData() || '{}');
+    if (slow && body.op === 'list') await new Promise(r => setTimeout(r, slow));
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(body)) });
+  });
   await page.goto(base);
   await page.evaluate(() => { localStorage.clear(); localStorage.setItem('larder.ledger', JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); });
   await page.goto('about:blank');
@@ -134,7 +139,59 @@ async function ledgerChecks({ page, ctx, base, assert, problems }) {
   assert.equal(google.store['larder.items'].coffee.state, 'ok', 'the restock stays');
   assert.equal(google.store['larder.items'].coffee.note, 'The big bag');
   await tap.close();
+  // Home Assistant fetches entries while this phone isn't looking, so its copy still has them waiting.
+  const put = (coll, id, doc) => google.handle({ op: 'put', app: 'larder', coll, id, doc });
+  const waitingHere = id => page.evaluate(id => window.__larder.ledger.docs('queue').filter(q => q.item === id && !q.synced).map(q => q.id), id);
+  const synced = () => page.waitForFunction(() => /^(Up to date|Saved)$/.test(document.querySelector('#sync').textContent));
+  put('items', 'oil', { kind: 'stock', name: 'Olive oil', state: 'low', stateAt: listed });
+  put('queue', 'qo1', { item: 'oil', text: 'Olive oil', why: 'low', at: listed, synced: false });
+  put('items', 'aa', { kind: 'stock', name: 'AA batteries', state: 'out', stateAt: listed });
+  put('queue', 'qa1', { item: 'aa', text: 'AA batteries', why: 'out', at: listed, synced: false });
+  await page.goto('about:blank'); await page.goto(base + '#oil');
+  await synced();
+  assert.deepEqual([await waitingHere('oil'), await waitingHere('aa')], [['qo1'], ['qa1']]);
+  put('queue', 'qo1', { item: 'oil', text: 'Olive oil', why: 'low', at: listed, synced: true });     // Home Assistant's pull
+  // the sticker's tapped, and Restocked pressed before Google has answered: not 'taken off', and its row stays
+  slow = 1000;
+  await page.goto('about:blank'); await page.goto(base + '#oil');
+  await page.click('text=Restocked');
+  await page.waitForSelector(".toast.show >> text=Restocked. Tick it off Home Assistant's list too.", { timeout: 10000 });
+  await synced();
+  assert.notEqual(google.store['larder.queue'].qo1._deleted, true, 'an entry Home Assistant has was taken back');
+  // renamed before Google has answered: the entry Home Assistant has isn't sent to it again under the new name
+  put('queue', 'qa1', { item: 'aa', text: 'AA batteries', why: 'out', at: listed, synced: true });
+  await page.goto('about:blank'); await page.goto(base + '#aa');
+  await page.click('text=Edit');
+  await page.fill('#f-buy', 'AA batteries, 24 pack');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('text=On the list as: AA batteries, 24 pack');
+  await page.waitForFunction(() => window.__larder.ledger.doc('queue', 'qa1')?.synced === true, null, { timeout: 8000 }).catch(() => {});
+  await synced();
+  assert.deepEqual([google.store['larder.queue'].qa1.synced, google.store['larder.queue'].qa1.text], [true, 'AA batteries'],
+    'Home Assistant would add it again under the new name');
+  // Restocked, then straight away Opened the last one (a double tap, or a mis-tap put right): it's on the list once
+  put('items', 'rice', { kind: 'stock', name: 'Rice', state: 'ok', stateAt: listed });
+  await page.goto('about:blank'); await page.goto(base + '#rice');
+  await synced();
+  await page.click('text=Opened the last one');
+  await page.waitForSelector('.toast.show >> text=On the list.');
+  await synced();
+  await page.click('text=Restocked');
+  await page.click('text=Opened the last one');
+  await page.waitForSelector('.toast.show >> text=On the list. Home Assistant picks it up within five minutes.', { timeout: 10000 });
+  await synced();
+  const rice = Object.values(google.store['larder.queue']).filter(q => q.item === 'rice' && !q._deleted && !q.synced);
+  assert.deepEqual([google.store['larder.items'].rice.state, rice.length], ['out', 1], 'out, but nothing waiting to go on the list');
+  slow = 0;
+  // no answer at all: Restocked can't tell whether Home Assistant has it, so it says what to do if it has
+  put('items', 'tea', { kind: 'stock', name: 'Tea', state: 'low', stateAt: listed });
+  put('queue', 'qt1', { item: 'tea', text: 'Tea', why: 'low', at: listed, synced: false });
+  await page.goto('about:blank'); await page.goto(base + '#tea');
+  await synced();
   up = false;
+  await page.goto('about:blank'); await page.goto(base + '#tea');
+  await page.click('text=Restocked');
+  await page.waitForSelector(".toast.show >> text=Restocked. If it's on Home Assistant's list, tick it off there.", { timeout: 12000 });
   await page.evaluate(() => localStorage.clear());
   await page.goto(base);
   for (let i = problems.length - 1; i >= from; i--) if (/script\.google\.com|Failed to load resource: net::ERR_INTERNET_DISCONNECTED/.test(problems[i])) problems.splice(i, 1);
