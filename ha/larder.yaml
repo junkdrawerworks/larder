@@ -3,7 +3,7 @@
 #   larder_ledger_url: https://script.google.com/macros/s/…/exec
 #   larder_ledger_key: <the key from the ledger sheet's About tab>
 # Every five minutes Home Assistant asks the ledger for list entries it hasn't added yet, adds each to the
-# to-do list below, then marks them added. Change TODO_LIST if your list isn't todo.shopping_list.
+# to-do list below, then marks them added. Change todo_list (under variables) if your list isn't todo.shopping_list.
 
 rest_command:
   larder_ledger:
