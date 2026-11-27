@@ -4,7 +4,7 @@ import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, d
 import { Ledger, watchConnectLinks, refusal } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, grams, tare, left, freshness, latestWeighs, isLow, queueEntry } from './stock.js';
+import { TYPES, grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -16,12 +16,12 @@ let filter = '', tab = 'all';
 const items = () => ledger.docs('items').sort((a, b) => a.name.localeCompare(b.name));
 const item = id => ledger.doc('items', id);
 const weighs = () => ledger.docs('weighs');
-const queue = () => ledger.docs('queue').sort((a, b) => b.at - a.at);
+const queue = () => ledger.docs('queue').sort((a, b) => when(b) - when(a));
 
 // A jar's state right now: the newest weighing since it was bought, what's left, and its age.
 function jarState(it) {
   const w = latestWeighs(weighs())[it.id];
-  const fresh = w && (!it.bought || w.at >= Date.parse(it.bought));
+  const fresh = w && (!it.bought || when(w) >= Date.parse(it.bought));
   const l = fresh ? left(it, w.gross) : null;
   return { w: fresh ? w : null, left: l, age: freshness(it) };
 }
@@ -94,7 +94,7 @@ function renderItem(it) {
     jar ? h('section', { class: 'card jar' },
       s.left ? [h('div', { class: 'big' }, h('b', {}, s.left.pct + '%'), h('span', {}, ` left · ${s.left.g} g of ${it.netG} g`)),
         h('div', { class: 'meter ' + (isLow(it, s.left.pct) ? 'warn' : '') }, h('i', { style: `width:${s.left.pct}%` })),
-        h('p', { class: 'muted' }, `Weighed on Pinch ${stampText(s.w.at)}.`)]
+        h('p', { class: 'muted' }, `Weighed on Pinch ${stampText(when(s.w))}.`)]
         : h('p', { class: 'muted' }, s.w ? `Pinch weighed it at ${s.w.gross} g, but the empty jar's weight isn't known yet.` : 'Not weighed since it was bought. Set it on Pinch.'),
       s.age ? h('p', {}, h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]), daysSince(it.bought) < 1 ? ' Bought today' : ` Bought ${dayText(it.bought)} · ${ageText(it.bought)} old`) : h('p', { class: 'muted' }, 'No purchase date.'),
       !t && s.w && it.netG ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => { ledger.put('items', { ...it, fullG: s.w.gross }); toast('Full weight set.'); render(); } }, `It was full: use ${s.w.gross} g`)) : null,
@@ -176,7 +176,7 @@ render();
 function reconcile() {
   for (const q of queue()) {
     const it = item(q.item);
-    if (q.why === 'pinch' && it && (it.state || 'ok') === 'ok' && q.at > (it.stateAt || 0)) ledger.put('items', { ...it, state: 'low', stateAt: q.at });
+    if (q.why === 'pinch' && it && (it.state || 'ok') === 'ok' && when(q) > (it.stateAt || 0)) ledger.put('items', { ...it, state: 'low', stateAt: when(q) });
   }
 }
 ledger.keepUp(['items', 'weighs', 'queue'], () => { reconcile(); render(); });

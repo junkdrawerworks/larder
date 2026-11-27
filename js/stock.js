@@ -46,10 +46,14 @@ export function freshness(item, now = new Date()) {
   return { months: m, state: m < fresh ? 'fresh' : m < Math.max(t.old, fresh) ? 'fading' : 'old' };
 }
 
+// When a weighing or a list entry happened: its own time, or, from a Pinch that has no clock yet (it sends a weighing
+// without `at`, and a list entry with at 1), when the ledger got it.
+export const when = r => (r.at > 1 ? r.at : r._updated || 0);
+
 // The newest weighing of each item, from Pinch's log.
 export function latestWeighs(weighs) {
   const out = {};
-  for (const w of weighs) if (w.item && (!out[w.item] || w.at > out[w.item].at)) out[w.item] = w;
+  for (const w of weighs) if (w.item && (!out[w.item] || when(w) > when(out[w.item]))) out[w.item] = w;
   return out;
 }
 

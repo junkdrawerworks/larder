@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grams, tare, left, freshness, latestWeighs, isLow, queueEntry } from '../js/stock.js';
+import { grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when } from '../js/stock.js';
 
 test('label weights to grams', () => {
   assert.equal(grams('1.75 oz'), 49.6);
@@ -40,4 +40,15 @@ test('one list entry until it is restocked', () => {
   assert.equal(queueEntry(it, [e], 'low', 'q2'), null, 'one still waiting for Home Assistant');
   assert.ok(queueEntry(it, [{ ...e, synced: true }], 'out', 'q3'), 'restocked since the last one was listed');
   assert.equal(queueEntry({ ...it, buy: 'Cumin, 2 oz' }, [], 'out', 'q4').text, 'Cumin, 2 oz');
+});
+
+test('Pinch with no clock yet: its weighings and list entries go by when the ledger got them', () => {
+  // Pinch posts a weighing without `at`, and a list entry with at 1, until it has the time
+  const untimed = { item: 'a', gross: 1, _updated: 500 }, older = { item: 'a', gross: 2, at: 400, _updated: 401 }, newer = { item: 'a', gross: 3, at: 600, _updated: 601 };
+  assert.equal(when(untimed), 500);
+  assert.equal(when({ at: 1, _updated: 700 }), 700);
+  assert.equal(when({ at: 650, _updated: 700 }), 650);
+  assert.equal(latestWeighs([untimed, older]).a, untimed, 'newer than a timed one before it');
+  assert.equal(latestWeighs([untimed, newer]).a, newer, 'an untimed weighing no longer beats every later one');
+  assert.equal(latestWeighs([newer, untimed]).a, newer, 'in either order');
 });
