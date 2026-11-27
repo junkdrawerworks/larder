@@ -1,5 +1,21 @@
 // Larder's own checks, run by test/e2e.mjs on a phone-sized page.
 const fakeNfc = () => { window.__nfc = { writes: [] }; window.NDEFReader = class { async write(m) { window.__nfc.writes.push(m.records[0].data); } async scan() {} }; };
+// A phone with the page resized above its on-screen keyboard (390 x 500): the jar sheet opens with the focus on its
+// title, not a field (so the keyboard waits for a tap), is named by it, and every field, focused in turn, sits above
+// the Save bar, the net weight's unit beside it too.
+async function keyboardChecks({ ctx, base, assert }) {
+  const { fieldsUnderBar } = await import('./kit-checks.mjs');
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 500 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const page = await phone.newPage();
+    await page.goto(base + '?demo');
+    await page.click('text=New spice jar');
+    await page.getByRole('dialog', { name: 'New spice jar' }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'H2', 'a field took the focus on a touch screen, so the keyboard covered the sheet');
+    assert.deepEqual(await fieldsUnderBar(page), [], 'a focused field sits under the Save bar');
+  } finally { await phone.close(); }
+}
+
 export async function appChecks({ page, ctx, base, assert, problems }) {
   assert.match(await page.locator('#app').innerText(), /connect first/i);
   await page.addInitScript(fakeNfc);
@@ -241,6 +257,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.waitForSelector('.jar .notice.warn >> text=labelled 1 oz (28.3 g)');
   assert.equal(await page.locator('.jar .notice.warn').textContent(), 'Pinch sees 162 g in a jar labelled 1 oz (28.3 g): check the net weight and the empty jar\'s weight in Edit.',
     'the line gives the label\'s grams for a jar entered in ounces');
+  await keyboardChecks({ ctx, base, assert });
   await ledgerChecks({ page, ctx, base, assert, problems });
   await secondDevice({ ctx, base, assert });
   await stickerPage({ ctx, base, assert });
