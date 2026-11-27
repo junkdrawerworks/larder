@@ -1,7 +1,7 @@
 // Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
 // and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
-import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz } from './kit/ui.js';
-import { Ledger, watchConnectLinks, refusal } from './kit/ledger.js';
+import { $, h, mount, toast, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held } from './kit/ui.js';
+import { Ledger, watchConnectLinks, refusal, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
 import { TYPES, grams, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList } from './stock.js';
@@ -17,6 +17,9 @@ const items = () => ledger.docs('items').sort((a, b) => a.name.localeCompare(b.n
 const item = id => ledger.doc('items', id);
 const weighs = () => ledger.docs('weighs');
 const queue = () => ledger.docs('queue').sort((a, b) => when(b) - when(a));
+// A new item waits until this phone has heard from the ledger (before that its copy can't say which names are taken,
+// and a save would replace the item another device has under that name), and asks for the latest first.
+const fresh = then => e => held(e.currentTarget, ledger.catchUp(['items'])).then(then);
 
 // A jar's state right now: the newest weighing of the jar on the shelf now, what's left, and its age.
 function jarState(it) {
@@ -42,13 +45,13 @@ function renderHome() {
   const q = filter.toLowerCase();
   const list = items().filter(it => (tab === 'all' || (tab === 'jar') === (it.kind === 'jar')) && (!q || it.name.toLowerCase().includes(q) || (it.place || '').toLowerCase().includes(q)));
   const waiting = queue().filter(x => !x.synced);
-  const listed = items().filter(it => it.state === 'low' || it.state === 'out');
+  const listed = items().filter(it => it.state === 'low' || it.state === 'out'), wait = ledger.notReady('items');
   const search = h('input', { class: 'search', type: 'search', placeholder: 'Do I have…', value: filter, 'aria-label': 'Search', oninput: e => { filter = e.target.value; renderList(); } });
   const listEl = h('ul', { class: 'list' });
   function renderList() {
     const qq = filter.toLowerCase();
     const l = items().filter(it => (tab === 'all' || (tab === 'jar') === (it.kind === 'jar')) && (!qq || it.name.toLowerCase().includes(qq) || (it.place || '').toLowerCase().includes(qq)));
-    mount(listEl, l.length ? l.map(row) : h('li', { class: 'empty' }, qq ? `No "${filter}". You don't have it.` : ledger.notReady('items') || 'Nothing here yet.'));
+    mount(listEl, l.length ? l.map(row) : h('li', { class: 'empty' }, wait || (qq ? `No "${filter}". You don't have it.` : 'Nothing here yet.')));
   }
   const row = it => {
     const s = it.kind === 'jar' ? jarState(it) : null;
@@ -58,7 +61,7 @@ function renderHome() {
       s?.age && s.age.state !== 'fresh' ? h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]) : null,
       statusChip(it)));
   };
-  mount(listEl, list.length ? list.map(row) : h('li', { class: 'empty' }, q ? `No "${filter}". You don't have it.` : ledger.notReady('items') || 'Nothing here yet.'));
+  mount(listEl, list.length ? list.map(row) : h('li', { class: 'empty' }, wait || (q ? `No "${filter}". You don't have it.` : 'Nothing here yet.')));
   return [
     search,
     h('div', { class: 'tabs', role: 'tablist' }, [['all', 'Everything'], ['stock', 'Shelves'], ['jar', 'Spices']].map(([k, l]) =>
@@ -66,7 +69,9 @@ function renderHome() {
     listEl,
     listed.length ? h('section', { class: 'card' }, h('h2', {}, 'On the list'),
       h('ul', { class: 'plain' }, listed.map(it => h('li', {}, h('a', { href: '#' + it.id }, it.buy || it.name), ' ', waiting.some(x => x.item === it.id) ? h('small', {}, '(waiting for Home Assistant)') : null)))) : null,
-    h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => editItem(null, 'stock') }, 'New shelf item'), h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(null, 'jar') }, 'New spice jar')),
+    wait && list.length ? h('p', { class: 'empty' }, wait) : null,
+    h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', disabled: !!wait, onclick: fresh(() => editItem(null, 'stock')) }, 'New shelf item'),
+      h('button', { type: 'button', class: 'btn ghost', disabled: !!wait, onclick: fresh(() => editItem(null, 'jar')) }, 'New spice jar')),
   ];
 }
 
@@ -178,6 +183,7 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   const v = await sheet({ title: it ? 'Edit ' + it.name : jar ? 'New spice jar' : 'New shelf item', danger: it ? 'Delete' : null, fields });
   if (!v) return;
   if (v.__danger) { if (await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.', 'Delete')) { ledger.del('items', it.id); go('#'); } return; }
+  if (!it && !ledger.synced('items')) { toast(STILL_LOADING, 'bad'); return; }
   const id = it?.id || presetId || uniqueSlug(v.name, new Set(ledger.docs('items').map(x => x.id)));
   const doc = { ...(it || { state: 'ok' }), id, kind, name: v.name, place: v.place, buy: v.buy, note: v.note };
   if (jar) {
@@ -209,7 +215,7 @@ function render() {
   if (r.view === 'item') {
     const it = item(r.id), wait = ledger.notReady('items'), badId = refusal({ id: r.id });
     body = it ? renderItem(it) : [h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')), h('p', { class: 'empty' }, wait || (badId ? `"${r.id}" can't be an item's id: letters, digits and dashes only.` : `Nothing called "${r.id}" yet.`)),
-      !wait && !badId ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => editItem(null, 'stock', r.id) }, 'Make it a shelf item'), h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(null, 'jar', r.id) }, 'Make it a spice jar')) : null];
+      !wait && !badId ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: fresh(() => editItem(null, 'stock', r.id)) }, 'Make it a shelf item'), h('button', { type: 'button', class: 'btn ghost', onclick: fresh(() => editItem(null, 'jar', r.id)) }, 'Make it a spice jar')) : null];
   } else body = renderHome();
   mount(app, body);
   const st = $('#sync'); st.className = 'sync ' + ledger.state; st.textContent = ledger.statusText();

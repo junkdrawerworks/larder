@@ -101,6 +101,56 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.click('text=It was full: use 230.5 g');
   await page.waitForSelector('.jar .big >> text=100%');
   await ledgerChecks({ page, ctx, base, assert, problems });
+  await secondDevice({ ctx, base, assert });
+}
+
+// The laptop, connected while Google takes 3 s to answer its first list (a cold start), with the phone's olive oil on
+// the sheet: New shelf item and New spice jar wait for the list, and a new 'Olive oil' then gets an id of its own
+// instead of replacing the phone's.
+async function secondDevice({ ctx, base, assert }) {
+  const { DemoLedger } = await import(new URL('../js/kit/ledger.js', import.meta.url));
+  const oil = { id: 'olive-oil', kind: 'stock', name: 'Olive oil', place: 'Pantry, top shelf', buy: 'Olive oil, 1 L tin', state: 'ok', note: 'The green tin' };
+  const google = new DemoLedger({ 'larder.items': [oil] });
+  const laptop = await ctx.browser().newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+  const errors = [];
+  laptop.on('page', p => p.on('pageerror', e => errors.push(e.message)));
+  try {
+    await laptop.route('https://script.google.com/**', async route => {
+      const body = JSON.parse(route.request().postData() || '{}');
+      if (body.op === 'list') await new Promise(r => setTimeout(r, 3000));
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(body)) });
+    });
+    await laptop.addInitScript(() => { try { localStorage.getItem('larder.ledger') || localStorage.setItem('larder.ledger',
+      JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); } catch {} });
+    const p = await laptop.newPage();
+    await p.goto(base);
+    await p.waitForSelector('.empty >> text=Loading…');
+    const off = () => p.locator('#app > .btns button').evaluateAll(bs => bs.map(b => [b.textContent, b.disabled]));
+    assert.deepEqual(await off(), [['New shelf item', true], ['New spice jar', true]], 'New offered before the ledger answered');
+    await p.goto(base + '#olive');
+    assert.equal(await p.locator('text=Make it a shelf item').count(), 0, 'Make it offered before the ledger answered');
+    await p.goto(base);
+    await p.waitForSelector('.row >> text=Olive oil', { timeout: 10000 });
+    assert.deepEqual(await off(), [['New shelf item', false], ['New spice jar', false]]);
+    await p.click('text=New shelf item');
+    await p.fill('#f-name', 'Olive oil');
+    await p.click('dialog >> button[type=submit]');
+    await p.waitForURL(/#olive-oil-2$/);
+    await p.waitForFunction(() => !/Saving/.test(document.querySelector('#sync').textContent));
+    const { _updated, ...was } = google.store['larder.items']['olive-oil'];
+    assert.deepEqual(was, oil, "the phone's olive oil was replaced");
+    assert.equal(google.store['larder.items']['olive-oil-2'].name, 'Olive oil');
+    // a sheet opened, then the copy forgotten before Save: it isn't saved from nothing
+    await p.goto(base);
+    await p.click('text=New spice jar');
+    await p.waitForSelector('dialog[open]');
+    await p.evaluate(() => { const m = window.__larder.ledger.m('items'); m.since = 0; m.listed = false; });
+    await p.fill('#f-name', 'Cumin');
+    await p.click('dialog >> button[type=submit]');
+    await p.waitForSelector('.toast.show >> text=Still loading from the ledger. Try again in a moment.');
+    assert.equal(google.store['larder.items'].cumin, undefined, 'saved over the sheet before the ledger answered');
+    assert.deepEqual(errors, [], 'errors on the laptop');
+  } finally { await laptop.close(); }
 }
 
 // Two tabs of Larder on one phone (the installed app left open, and the tab a sticker tap opens), connected to a
