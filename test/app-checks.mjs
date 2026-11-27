@@ -126,7 +126,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.goto(base + '?demo#garam');
   await page.click('text=Make it a spice jar');
   await page.fill('#f-name', 'Garam masala');
-  await page.fill('#f-net', '1.5 oz');
+  await page.fill('#f-net', '1.5');
   await page.click('dialog >> button[type=submit]');
   await page.waitForSelector('.tape >> text=Garam masala');
   assert.match(await page.locator('.jar').textContent(), /Bought today/, 'a jar bought today');
@@ -134,6 +134,38 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.evaluate(() => { window.__larder.ledger.put('weighs', { id: 'w9', item: 'garam', gross: 230.5, at: Date.now() + 1000 }); window.__larder.render(); });
   await page.click('text=It was full: use 230.5 g');
   await page.waitForSelector('.jar .big >> text=100%');
+  assert.equal(await page.evaluate(() => window.__larder.ledger.doc('items', 'garam').netG), 42.5, '1.5 oz');
+  // the net weight as the label gives it, ounces first: a number, and oz beside it (a phone's number keypad has no letters)
+  await page.goto(base + '?demo');
+  await page.click('text=New spice jar');
+  await page.fill('#f-name', 'Garlic powder');
+  assert.equal(await page.inputValue('#f-netUnit'), 'oz');
+  await page.fill('#f-net', '3.12');
+  assert.equal(await page.locator('.net-hint').textContent(), '= 88.5 g');
+  assert.equal(await page.locator('label[for=f-tare] span').textContent(), 'Empty jar weight in grams (if you know it)');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('.tape >> text=Garlic powder');
+  const garlic = () => page.evaluate(() => { const d = window.__larder.ledger.doc('items', 'garlic-powder'); return [d.netG, d.netUnit]; });
+  assert.deepEqual(await garlic(), [88.5, 'oz'], '3.12 oz saved as 3.1 g');
+  assert.match(await page.locator('.facts').innerText(), /Net weight\s+3\.12 oz \(88\.5 g\)/);
+  await page.click('#app >> text=Edit');
+  assert.deepEqual([await page.inputValue('#f-net'), await page.inputValue('#f-netUnit')], ['3.12', 'oz']);
+  // typed as grams by mistake: a jar that small is asked about
+  await page.selectOption('#f-netUnit', 'g');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('dialog[open] >> text=Is that 3.12 g?');
+  assert.equal(await page.locator('dialog[open] p').textContent(), 'Most jars this size are ounces: 3.12 oz is 88.5 g.');
+  assert.equal(await page.locator('dialog[open] .sheet-bar .btn.ghost').first().textContent(), 'Keep 3.1 g');
+  await page.click('dialog[open] >> text=Use 88.5 g');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  assert.deepEqual(await garlic(), [88.5, 'oz']);
+  // a jar whose net weight is wrong: Pinch's weighing says so instead of 100%
+  await page.goto(base + '?demo#oregano');
+  await page.evaluate(() => { const { ledger, render } = window.__larder; ledger.put('items', { ...ledger.doc('items', 'oregano'), netG: 3.1 });
+    ledger.put('weighs', { id: 'w6', item: 'oregano', gross: 282.4, at: Date.now() - 60000 }); render(); });
+  await page.waitForSelector('.jar .notice.warn');
+  assert.equal(await page.locator('.jar .notice.warn').textContent(), 'Pinch sees 86 g in a jar labelled 3.1 g: check the net weight in Edit.');
+  assert.equal(await page.locator('.jar .big').count(), 0, 'it read 100%');
   await ledgerChecks({ page, ctx, base, assert, problems });
   await secondDevice({ ctx, base, assert });
   await stickerPage({ ctx, base, assert });

@@ -11,3 +11,5 @@
 .jar .big span { color: var(--ink2); }
 ul.plain { margin: 0; padding-left: 18px; } ul.plain li { margin: 4px 0; }
 .btns.settling { pointer-events: none; }   /* just after a press: a double tap's second tap presses nothing */
+.with-unit { display: flex; gap: 8px; } .with-unit input { flex: 1; min-width: 0; } .with-unit select { width: 5.5em; flex: none; }
+.net-hint:empty { display: none; }

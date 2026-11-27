@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grams, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers } from '../js/stock.js';
+import { grams, netGrams, ozText, ouncesInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -115,4 +115,23 @@ test('entries left waiting from before the last restock are taken back', () => {
   assert.deepEqual(leftovers(rice, q).map(x => x.id), ['q1', 'q6']);
   assert.deepEqual(leftovers({ ...rice, state: 'low' }, q), [], 'on the list: they are its entries');
   assert.deepEqual(leftovers({ id: 'rice', state: 'ok' }, q), [], 'no stateAt: nothing to go by');
+});
+test('the net weight as the label gives it: a number and oz or g', () => {
+  assert.equal(netGrams('3.12', 'oz'), 88.5, 'a US label: NET WT 3.12 OZ (88g)');
+  assert.equal(netGrams('49', 'g'), 49);
+  assert.equal(netGrams('3,12', 'oz'), 88.5, 'a comma for the decimal point');
+  assert.equal(netGrams('1.5 oz', 'g'), 42.5, 'a unit typed with it wins');
+  assert.equal(netGrams('', 'oz'), null);
+  assert.equal(netGrams('two', 'oz'), null);
+  assert.equal(ozText(88.5), '3.12'); assert.equal(ozText(49.6), '1.75');
+  assert.equal(netGrams(ozText(49.6), 'oz'), 49.6, 'round trip');
+  assert.equal(ouncesInstead('3.12', 'g'), 88.5, 'a jar under 10 g is asked about');
+  assert.equal(ouncesInstead('3.12 g', 'oz'), 88.5);
+  assert.equal(ouncesInstead('49', 'g'), null);
+  assert.equal(ouncesInstead('0.3', 'oz'), null, 'a tiny jar in ounces is fine (saffron)');
+  assert.equal(ouncesInstead('3.12', 'oz'), null);
+  assert.equal(overNet({ netG: 3.1 }, { g: 86.4 }), true);
+  assert.equal(overNet({ netG: 88.5 }, { g: 88.5 }), false);
+  assert.equal(overNet({ netG: 88.5 }, { g: 106.3 }), true);
+  assert.equal(overNet({ netG: 88.5 }, null), false);
 });

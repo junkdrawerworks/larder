@@ -22,6 +22,25 @@ export function grams(text) {
   return Math.round((/oz/i.test(m[2] || '') ? n * OZ : n) * 10) / 10;
 }
 
+// The label's net weight as typed beside its unit choice (US labels lead with ounces: "NET WT 3.12 OZ (88g)"), in grams
+// to 0.1, or null. A unit typed with the number wins ("1.5 oz"); a comma works as the decimal point.
+export function netGrams(text, unit = 'oz') {
+  const m = /^\s*(\d+(?:[.,]\d*)?|[.,]\d+)\s*(oz|g|grams?)?\s*$/i.exec(String(text ?? ''));
+  if (!m) return null;
+  const n = parseFloat(m[1].replace(',', '.')), u = m[2] ? (/oz/i.test(m[2]) ? 'oz' : 'g') : unit === 'g' ? 'g' : 'oz';
+  return isFinite(n) ? Math.round((u === 'oz' ? n * OZ : n) * 10) / 10 : null;
+}
+// Grams as ounces for the Edit sheet, to two places: 88.5 -> '3.12'.
+export const ozText = g => String(Math.round((g / OZ) * 100) / 100);
+// A net weight typed in grams that works out under 10 g is almost surely the label's ounces: the grams it would be.
+export function ouncesInstead(text, unit) {
+  const g = netGrams(text, unit);
+  if (g == null || !(g > 0) || g >= 10 || /oz/i.test(String(text)) || (unit !== 'g' && !/g/i.test(String(text)))) return null;
+  return netGrams(String(text).replace(/\s*(g|grams?)\s*$/i, ''), 'oz');
+}
+// A weighing that leaves well over the label's net weight (over 120%): the net weight is wrong, not the jar overfull.
+export const overNet = (item, l) => !!l && item.netG > 0 && l.g > item.netG * 1.2;
+
 // The empty jar's weight: given directly, or the full jar less the label's net weight.
 export function tare(item) {
   if (item.tareG > 0) return item.tareG;

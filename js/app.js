@@ -4,7 +4,7 @@ import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayTex
 import { Ledger, watchConnectLinks, refusal, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, grams, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers } from './stock.js';
+import { TYPES, grams, netGrams, ozText, ouncesInstead, overNet, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -34,6 +34,7 @@ function statusChip(it) {
   if (it.state === 'low') return h('span', { class: 'chip warn' }, 'low');
   if (it.kind === 'jar') {
     const s = jarState(it);
+    if (overNet(it, s.left)) return h('span', { class: 'chip warn' }, 'check');
     if (s.left) return h('span', { class: 'chip ' + (isLow(it, s.left.pct) ? 'warn' : 'ok') }, s.left.pct + '%');
     return h('span', { class: 'chip' }, 'have');
   }
@@ -191,14 +192,16 @@ function renderItem(it) {
       : justNow ? h('div', { class: 'notice ok', role: 'status', style: done.h ? `min-height:${done.h}px` : null },
         h('p', {}, h('b', {}, 'Restocked.'), done.said == null ? ' Checking the shopping list…' : done.said ? ' ' + done.said : '')) : null,
     jar ? h('section', { class: 'card jar' },
-      s.left ? [h('div', { class: 'big' }, h('b', {}, s.left.pct + '%'), h('span', {}, ` left · ${s.left.g} g of ${it.netG} g`)),
+      s.left && overNet(it, s.left) ? [h('p', { class: 'notice warn' }, `Pinch sees ${Math.round(s.left.g)} g in a jar labelled ${it.netG} g: check the net weight in Edit.`),
+        h('p', { class: 'muted' }, `Weighed on Pinch ${stampText(when(s.w))}.`)]
+      : s.left ? [h('div', { class: 'big' }, h('b', {}, s.left.pct + '%'), h('span', {}, ` left · ${s.left.g} g of ${it.netG} g`)),
         h('div', { class: 'meter ' + (isLow(it, s.left.pct) ? 'warn' : '') }, h('i', { style: `width:${s.left.pct}%` })),
         h('p', { class: 'muted' }, `Weighed on Pinch ${stampText(when(s.w))}.`)]
         : h('p', { class: 'muted' }, s.w ? `Pinch weighed it at ${s.w.gross} g, but the empty jar's weight isn't known yet.` : 'Not weighed since it was bought. Set it on Pinch.'),
       s.age ? h('p', {}, h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]), daysSince(it.bought) < 1 ? ' Bought today' : ` Bought ${dayText(it.bought)} · ${ageText(it.bought)} old`) : h('p', { class: 'muted' }, 'No purchase date.'),
       !t && s.w && it.netG ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => { ledger.put('items', { ...it, fullG: s.w.gross }); toast('Full weight set.'); render(); } }, `It was full: use ${s.w.gross} g`)) : null,
       h('dl', { class: 'facts' },
-        it.netG ? [h('dt', {}, 'Net weight'), h('dd', {}, it.netG + ' g')] : null,
+        it.netG ? [h('dt', {}, 'Net weight'), h('dd', {}, it.netUnit === 'oz' ? `${ozText(it.netG)} oz (${it.netG} g)` : it.netG + ' g')] : null,
         t ? [h('dt', {}, 'Empty jar'), h('dd', {}, t + ' g')] : null,
         h('dt', {}, 'Goes on the list at'), h('dd', {}, (it.lowPct || 20) + '%'))) : null,
     h('div', { class: 'btns stack' + calm },
@@ -229,27 +232,43 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
     { name: 'place', label: 'Where it\'s kept', value: it?.place, placeholder: jar ? 'Spice drawer' : 'Pantry, top shelf' },
     { name: 'buy', label: 'On the shopping list as', value: it?.buy, placeholder: 'Leave blank to use the name', hint: 'Brand and size help: "Coffee beans, 2 lb bag".' },
   ];
+  // the net weight is a number and a unit beside it (a phone's number keypad has no letters); grams are what's saved,
+  // with the unit it was typed in, so Edit shows it the same way again
+  const unitWas = it ? (it.netUnit === 'oz' ? 'oz' : 'g') : 'oz', netWas = it?.netG ? (unitWas === 'oz' ? ozText(it.netG) : String(it.netG)) : '';
   if (jar) fields.push(
     { name: 'type', label: 'Kind', type: 'select', value: it?.type || 'ground', options: Object.entries(TYPES).map(([k, v]) => [k, v.label]) },
-    { name: 'net', label: 'Net weight on the label', value: it?.netG ? `${it.netG} g` : '', placeholder: '1.75 oz or 49 g', inputmode: 'decimal' },
+    { name: 'net', label: 'Net weight on the label', value: netWas, placeholder: '3.12', inputmode: 'decimal' },
+    { name: 'netUnit', label: 'Unit', type: 'select', value: unitWas, options: [['oz', 'oz'], ['g', 'g']] },
     { name: 'bought', label: 'Bought', type: 'date', value: it?.bought || today() },
-    { name: 'tare', label: 'Empty jar weight (if you know it)', value: it?.tareG ? `${it.tareG} g` : '', placeholder: 'Leave blank: Pinch works it out from a full jar', inputmode: 'decimal' },
+    { name: 'tare', label: 'Empty jar weight in grams (if you know it)', value: it?.tareG ? String(it.tareG) : '', placeholder: 'Leave blank: Pinch works it out from a full jar', inputmode: 'decimal' },
     { name: 'low', label: 'Put it on the list at (%)', type: 'number', value: it?.lowPct || 20, inputmode: 'numeric' });
   fields.push({ name: 'note', label: 'Note', type: 'textarea', rows: 2, value: it?.note });
-  const v = await sheet({ title: it ? 'Edit ' + it.name : jar ? 'New spice jar' : 'New shelf item', danger: it ? 'Delete' : null, fields });
+  const asked = sheet({ title: it ? 'Edit ' + it.name : jar ? 'New spice jar' : 'New shelf item', danger: it ? 'Delete' : null, fields });
+  if (jar) unitBeside();
+  const v = await asked;
   if (!v) return;
   if (v.__danger) { if (await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.', 'Delete')) { ledger.del('items', it.id); go('#'); } return; }
+  let net = null, netUnit = v.netUnit === 'g' ? 'g' : 'oz';
+  if (jar) {
+    net = v.net === '' ? null : netGrams(v.net, netUnit);
+    if (v.net && net == null) { toast('Net weight: a number, like 3.12.', 'bad'); return; }
+    if (/oz/i.test(v.net)) netUnit = 'oz'; else if (/g/i.test(v.net)) netUnit = 'g';
+    if (it?.netG && v.net === netWas && netUnit === unitWas) net = it.netG;   // as it was: no drift through ounces
+    const oz = net !== it?.netG ? ouncesInstead(v.net, netUnit) : null;
+    if (oz) {
+      const n = v.net.replace(/\s*(g|grams?)\s*$/i, '');
+      const ans = await sheet({ title: `Is that ${n} g?`, body: h('p', {}, `Most jars this size are ounces: ${n} oz is ${oz} g.`), ok: `Use ${oz} g`, other: `Keep ${net} g` });
+      if (!ans) { toast('Not saved.'); return; }
+      if (!ans.__other) { net = oz; netUnit = 'oz'; }
+    }
+  }
   if (!it && !ledger.synced('items')) { toast(STILL_LOADING, 'bad'); return; }
   // made from a sticker's page, and the item came in from the ledger while the sheet was open: keep that one
   if (!it && presetId && item(presetId)) { toast(`There's already ${item(presetId).name} on this sticker.`, 'bad'); go('#' + presetId); render(); return; }
   const id = it?.id || presetId || uniqueSlug(v.name, new Set(ledger.docs('items').map(x => x.id)));
   // a new item starts now: a Pinch entry from before it (an item deleted and made again) isn't its
   const doc = { ...(it || { state: 'ok', stateAt: Date.now() }), id, kind, name: v.name, place: v.place, buy: v.buy, note: v.note };
-  if (jar) {
-    const net = grams(v.net), tr = grams(v.tare);
-    if (v.net && net == null) { toast('Net weight: a number with oz or g.', 'bad'); return; }
-    Object.assign(doc, { type: v.type, netG: net, bought: v.bought, tareG: tr, lowPct: Number(v.low) || 20 });
-  }
+  if (jar) Object.assign(doc, { type: v.type, netG: net, netUnit, bought: v.bought, tareG: grams(v.tare), lowPct: Number(v.low) || 20 });
   ledger.put('items', doc);
   go('#' + id); render();
   // An entry still waiting for Home Assistant goes on its list under the new name, but only if the sheet, asked now,
@@ -259,6 +278,18 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   const ids = renamed().map(q => q.id);
   for (const q of renamed()) ledger.put('queue', { ...q, text });
   sent(ids);
+}
+
+// The Edit sheet's unit choice sits beside the net weight's number, with what it comes to in grams under them.
+function unitBeside() {
+  const net = $('dialog[open] #f-net'), unit = $('dialog[open] #f-netUnit');
+  if (!net || !unit) return;
+  const own = unit.closest('label'), row = h('span', { class: 'with-unit' }), hint = h('small', { class: 'net-hint', 'aria-live': 'polite' });
+  net.replaceWith(row); row.append(net, unit); own.remove();
+  unit.setAttribute('aria-label', 'Unit');
+  row.after(hint);
+  const show = () => { const g = netGrams(net.value, unit.value); hint.textContent = g != null && (unit.value === 'oz' || /oz/i.test(net.value)) ? `= ${g} g` : ''; };
+  net.addEventListener('input', show); unit.addEventListener('change', show); show();
 }
 
 // ---------------------------------------------------------------- frame
