@@ -6,7 +6,8 @@
 # Every five minutes Home Assistant asks the ledger for list entries it hasn't added yet and marks them as added there
 # first, each only if Larder hasn't taken it back or changed it since (so a Restocked a moment earlier isn't added).
 # Then it adds each one it marked to the to-do list below, unless the list already has it, and a notification names any
-# the list turned down. At most 100 a pull (the ledger takes 100 writes at a time); the rest come at the next one.
+# the list turned down. At most 25 a pull, so the ledger can answer within the 30 s Home Assistant waits; any more
+# come at the next pull, five minutes later.
 # Change todo_list (under variables) if your list isn't todo.shopping_list.
 
 rest_command:
@@ -40,7 +41,7 @@ script:
         response_variable: pulled
       - variables:
           fresh: >-
-            {{ (pulled.content.docs | default([]) | rejectattr('_deleted', 'defined') | list)[:100]
+            {{ (pulled.content.docs | default([]) | rejectattr('_deleted', 'defined') | list)[:25]
                if pulled is defined and pulled.status == 200 and pulled.content is mapping and pulled.content.ok else [] }}
       - condition: template
         value_template: "{{ fresh | count > 0 }}"
