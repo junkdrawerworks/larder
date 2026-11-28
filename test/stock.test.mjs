@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, haStatus, sinceText, rowsFor } from '../js/stock.js';
+import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, haStatus, sinceText, rowsFor } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -237,4 +237,24 @@ test("the home page's rows read Pinch's log once, however many jars", () => {
   // a weighing from before the jar on the shelf now was started is the jar before it
   const fresh = rowsFor([{ ...jars[0], jarAt: Date.parse('2026-03-01') }], log, now)[0];
   assert.deepEqual([fresh.w, fresh.left], [null, null]);
+});
+
+test('ticked off Home Assistant\'s list: the entry marked bought restocks its item, once, as of then', () => {
+  const listed = at('2026-11-20T15:00:00Z'), ticked = at('2026-11-22T21:30:00Z');   // 4:30 pm on the 22nd in New York
+  const coffee = { id: 'coffee', kind: 'stock', name: 'Coffee beans', state: 'low', stateAt: listed };
+  const added = { id: 'q1', item: 'coffee', text: 'Coffee beans', why: 'low', at: listed, synced: true, bought: false };
+  assert.equal(listBought(coffee, [added]), null, 'added to the list, not ticked off yet');
+  const got = { ...added, bought: ticked };
+  assert.equal(listBought(coffee, [got]), got);
+  assert.deepEqual(boughtDoc(coffee, got), { ...coffee, state: 'ok', stateAt: ticked });
+  assert.equal(listBought(boughtDoc(coffee, got), [got]), null, 'restocked once: the next look changes nothing');
+  assert.equal(listBought({ ...coffee, state: 'out', stateAt: ticked + 9e5 }, [{ ...got, at: listed }]), null, 'an older trip\'s entry restocked it after it went on the list again');
+  assert.equal(listBought(coffee, [{ ...got, _deleted: true }]), null);
+  assert.equal(listBought(coffee, [{ ...got, item: 'rice' }]), null, 'another item\'s');
+  // never earlier than it went on the list (Home Assistant's clock behind the phone's)
+  assert.equal(boughtDoc(coffee, { ...got, bought: listed - 60000 }).stateAt, listed + 1);
+  // a jar: a new one from the store, bought that day, its weighings starting again, waiting for a sticker of its own
+  const cumin = { id: 'cumin', kind: 'jar', name: 'Cumin', state: 'out', stateAt: listed, bought: '2023-06-01', netG: 42.5, fullG: 238.5, tagged: '2023-06-02' };
+  const jar = boughtDoc(cumin, { ...got, item: 'cumin' });
+  assert.deepEqual([jar.state, jar.stateAt, jar.bought, jar.jarAt, jar.tareG, jar.fullG, jar.newSticker, 'tagged' in jar], ['ok', ticked, '2026-11-22', ticked, 196, null, true, false]);
 });

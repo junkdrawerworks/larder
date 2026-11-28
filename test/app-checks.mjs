@@ -272,6 +272,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await restockLeave({ ctx, base, assert });
   await lateAnswers({ ctx, base, assert });
   await haChecks({ ctx, base, assert });
+  await boughtChecks({ ctx, base, assert });
   await onListChecks({ ctx, base, assert });
   await newJarChecks({ ctx, base, assert });
   await deleteChecks({ ctx, base, assert });
@@ -453,6 +454,52 @@ async function haChecks({ ctx, base, assert }) {
     assert.equal(await p.locator('.ha-late').count(), 0, 'the notice stayed once Home Assistant picked the list up');
     await p.goto(base + '#coffee');
     await p.waitForSelector('.notice.warn >> text=On the shopping list since');
+  } finally { await phone.close(); }
+}
+
+// Ticked off on Home Assistant's list at the shop: its next pull marks the entries bought, and Larder, opened, marks
+// those items restocked (a jar as a new one from the store, waiting for its sticker) and says so once. An older trip's
+// entry, bought, doesn't restock what's on the list now; opened again, nothing more is written or said.
+async function boughtChecks({ ctx, base, assert }) {
+  const { DemoLedger } = await import(new URL('../js/kit/ledger.js', import.meta.url));
+  const D = 86400000, listed = Date.now() - 2 * D, ticked = Date.now() - 3600000;
+  const google = new DemoLedger({ 'larder.items': [
+    { id: 'coffee', kind: 'stock', name: 'Coffee beans', state: 'low', stateAt: listed },
+    { id: 'cumin', kind: 'jar', type: 'ground', name: 'Cumin, ground', netG: 42.5, fullG: 238.5, bought: '2023-06-01', tagged: '2023-06-02', state: 'out', stateAt: listed },
+    { id: 'rice', kind: 'stock', name: 'Rice', state: 'out', stateAt: listed + 60000 },
+    { id: 'tea', kind: 'stock', name: 'Tea', state: 'low', stateAt: listed }],
+  'larder.queue': [
+    { id: 'qc', item: 'coffee', text: 'Coffee beans', why: 'low', at: listed, synced: true, bought: ticked },
+    { id: 'qj', item: 'cumin', text: 'Cumin, ground', why: 'out', at: listed, synced: true, bought: ticked },
+    { id: 'qr', item: 'rice', text: 'Rice', why: 'out', at: listed - 30 * D, synced: true, bought: ticked },   // last month's trip
+    { id: 'qt', item: 'tea', text: 'Tea', why: 'low', at: listed, synced: true, bought: false }] });
+  let puts = 0;
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    await phone.route('https://script.google.com/**', route => {
+      const b = JSON.parse(route.request().postData() || '{}');
+      if (b.op === 'batch') puts += b.ops.filter(o => o.coll === 'items').length;
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(b)) });
+    });
+    await phone.addInitScript(() => { try { localStorage.getItem('larder.ledger') || localStorage.setItem('larder.ledger',
+      JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); } catch {} });
+    const p = await phone.newPage();
+    await p.goto(base);
+    await p.waitForSelector('.toast.show >> text=Ticked off the shopping list, so restocked: Coffee beans, Cumin, ground.', { timeout: 10000 });
+    await p.waitForFunction(() => /^(Up to date|Saved)$/.test(document.querySelector('#sync').textContent));
+    const it = google.store['larder.items'];
+    assert.deepEqual([it.coffee.state, it.coffee.stateAt], ['ok', ticked]);
+    assert.deepEqual([it.cumin.state, it.cumin.jarAt, it.cumin.newSticker, it.cumin.tagged, it.cumin.tareG], ['ok', ticked, true, undefined, 196], 'the jar, restocked');
+    assert.deepEqual([it.rice.state, it.tea.state], ['out', 'low'], 'an older trip\'s entry, or one not ticked off, restocked it');
+    assert.deepEqual(await p.locator('section.on-list .t').allTextContents(), ['Rice', 'Tea']);
+    assert.equal(puts, 2);
+    await p.goto(base + '#cumin');
+    await p.waitForSelector('.jar >> text=Write its sticker below, then set it on Pinch.');
+    await p.reload();
+    await p.waitForFunction(() => /^(Up to date|Saved)$/.test(document.querySelector('#sync').textContent));
+    await p.waitForTimeout(500);
+    assert.equal(puts, 2, 'opened again, it restocked them again');
+    assert.equal(await p.locator('.toast.show').count(), 0, 'opened again, it said so again');
   } finally { await phone.close(); }
 }
 

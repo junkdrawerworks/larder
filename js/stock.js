@@ -148,6 +148,25 @@ export function leftovers(item, queue) {
   if ((item.state || 'ok') !== 'ok') return [];
   return queue.filter(q => q.item === item.id && !q.synced && !q._deleted && when(q) < (item.stateAt || 0));
 }
+// Ticked off Home Assistant's list: the entry Home Assistant added for this item since it went on the list, marked
+// bought (Home Assistant's time) at its next pull, or null. Larder then marks the item restocked (boughtDoc), as of that
+// time, so the next look finds it ok and changes nothing; an entry from before the item last went on the list is an
+// older trip's.
+export function listBought(item, queue) {
+  if (item.state !== 'low' && item.state !== 'out') return null;
+  const mine = queue.filter(q => q.item === item.id && !q._deleted && q.bought > 0 && when(q) >= (item.stateAt || 0));
+  return mine.sort((a, b) => b.bought - a.bought)[0] || null;
+}
+// The item as restocked by that entry: off the list as of when it was ticked off (never before it went on). A jar is
+// a new one from the store, as Bought a new jar's first answer: bought that day, its weighings starting again, and
+// waiting for a sticker of its own (a refilled jar's sticker, written again, says it already holds the link).
+export function boughtDoc(item, q) {
+  const t = Math.max(q.bought, (item.stateAt || 0) + 1);
+  if (item.kind !== 'jar') return { ...item, state: 'ok', stateAt: t };
+  const { tagged, ...jar } = newJar(item, t);
+  return { ...jar, newSticker: true };
+}
+
 // This item's list entries, when it's restocked: those still waiting for Home Assistant (taken back), and those Home
 // Assistant has already added since the item went on the list (to be ticked off there).
 export function onTheList(item, queue) {

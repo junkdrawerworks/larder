@@ -4,7 +4,7 @@ import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayTex
 import { Ledger, watchConnectLinks, refusal, refusedLine, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, isLow, queueEntry, when, latestWeighs, jarStateIn, rowsFor, newJar, onTheList, pinchLow, leftovers, haStatus, sinceText } from './stock.js';
+import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, isLow, queueEntry, when, latestWeighs, jarStateIn, rowsFor, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, haStatus, sinceText } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -387,14 +387,17 @@ render();
 // And an entry left waiting from before the item's last restock (the phone that restocked it was closed before its
 // take-back went) is taken back, before Home Assistant's next pull adds it.
 // And one still waiting for an item that has been deleted (another phone listed it before the delete reached it).
+// And an item ticked off Home Assistant's shopping list (its entry marked bought there) is restocked, once, and said.
 function reconcile() {
-  const list = queue();   // once: each item's entries are its own, so taking one item's back doesn't change another's
+  const list = queue(), back = [];   // once: each item's entries are its own, so one item's change doesn't change another's
   for (const it of items()) {
-    const q = pinchLow(it, list);
+    const q = pinchLow(it, list), got = listBought(it, list);
     if (q) ledger.put('items', { ...it, state: 'low', stateAt: when(q) });
+    else if (got) { ledger.put('items', boughtDoc(it, got)); back.push(it.name); }
     else for (const old of leftovers(it, list)) ledger.del('queue', old.id);
   }
   for (const q of list) if (!q.synced && ledger.gone('items', q.item)) ledger.del('queue', q.id);
+  if (back.length) toast(`Ticked off the shopping list, so restocked: ${back.join(', ')}.`);
 }
 ledger.keepUp(['items', 'weighs', 'queue'], () => { reconcile(); render(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
