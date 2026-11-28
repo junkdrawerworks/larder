@@ -5,8 +5,9 @@
 #   larder_ledger_key: <the key from the ledger sheet's About tab>
 # Every five minutes Home Assistant asks the ledger for list entries it hasn't added yet and marks them as added there
 # first, each only if Larder hasn't taken it back or changed it since (so a Restocked a moment earlier isn't added).
-# Then it adds each one it marked to the to-do list below, unless the list already has it. Change todo_list (under
-# variables) if your list isn't todo.shopping_list.
+# Then it adds each one it marked to the to-do list below, unless the list already has it, and a notification names any
+# the list turned down. At most 100 a pull (the ledger takes 100 writes at a time); the rest come at the next one.
+# Change todo_list (under variables) if your list isn't todo.shopping_list.
 
 rest_command:
   larder_ledger:
@@ -39,7 +40,7 @@ script:
         response_variable: pulled
       - variables:
           fresh: >-
-            {{ (pulled.content.docs | default([]) | rejectattr('_deleted', 'defined') | list)
+            {{ (pulled.content.docs | default([]) | rejectattr('_deleted', 'defined') | list)[:100]
                if pulled is defined and pulled.status == 200 and pulled.content is mapping and pulled.content.ok else [] }}
       - condition: template
         value_template: "{{ fresh | count > 0 }}"
@@ -83,10 +84,39 @@ script:
               for_each: "{{ texts }}"
               sequence:
                 - action: todo.add_item
+                  continue_on_error: true
                   target:
                     entity_id: "{{ todo_list }}"
                   data:
                     item: "{{ repeat.item }}"
+          # marked added in the ledger, so they won't come again: any the list didn't take is named in a notification
+          - &after
+            action: todo.get_items
+            continue_on_error: true
+            target:
+              entity_id: "{{ todo_list }}"
+            data:
+              status: needs_action
+            response_variable: after
+          - &missing
+            variables:
+              missing: >-
+                {%- set ns = namespace(have=[], out=[]) -%}
+                {%- for i in (after[todo_list]['items'] if after is defined and after is mapping and todo_list in after else []) -%}
+                  {%- set ns.have = ns.have + [i.summary | default('') | string | trim | lower] -%}
+                {%- endfor -%}
+                {%- for t in texts if (t | lower) not in ns.have -%}{%- set ns.out = ns.out + [t] -%}{%- endfor -%}
+                {{ ns.out | to_json }}
+          - &tell
+            if: "{{ missing | count > 0 }}"
+            then:
+              - action: persistent_notification.create
+                data:
+                  notification_id: larder_list
+                  title: Larder
+                  message: >-
+                    The shopping list didn't take these, and the ledger has them as added, so they won't come again:
+                    {{ missing | join(', ') }}. Add them by hand.
         else:
           # no answer: asked once more. The same mark again counts as made, so one that reached the ledger with its
           # answer lost on the way still gets added, once.
@@ -101,6 +131,9 @@ script:
                   results: "{{ again.content.results | default([]) }}"
               - *add
               - *each
+              - *after
+              - *missing
+              - *tell
             else:
               - action: persistent_notification.create
                 data:
