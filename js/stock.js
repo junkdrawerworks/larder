@@ -1,6 +1,7 @@
 // The arithmetic behind Larder: how much is left in a jar, how old it is, and when to put something on the list.
 // No DOM here, so it is unit-tested.
 import { monthsSince, parseDay, today, daysSince } from './kit/ui.js';
+import { found } from './kit/find.js';
 
 // McCormick's guide to how long spices keep their flavour (quality, not safety): the first number is when it starts
 // to fade, the second when it's really past it.
@@ -114,15 +115,10 @@ export function newJar(item, now = Date.now()) {
   return { ...item, state: 'ok', stateAt: now, bought: today(new Date(now)), jarAt: now, tareG: tare(item) ?? item.tareG, fullG: null };
 }
 
-// Search: every word typed is found in the name, the place or the shopping-list text, in any order, ignoring case,
-// accents, apostrophes (straight or curly, as a phone's keyboard types them) and commas ("ground cumin " finds "Cumin,
-// ground"; "jalapeno" finds "Jalapeño"; "za’atar" and "zaatar" find "Za'atar"; "2 lb" finds the bag).
-const fold = t => String(t ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[\u2018\u2019'`]/g, '').toLowerCase().replace(/,/g, ' ');
-export function matches(item, q) {
-  const words = fold(q).split(/\s+/).filter(Boolean);
-  const hay = [item.name, item.place, item.buy].map(fold).join('\n');
-  return words.every(w => hay.includes(w));
-}
+// Search: every word typed is found in the name, the place or the shopping-list text, the kit's way (js/kit/find.js,
+// shared with Frostbite and Mothball): in any order, ignoring case, accents, apostrophes and commas ("ground cumin "
+// finds "Cumin, ground"; "jalapeno" finds "Jalapeño"; "za’atar" and "zaatar" find "Za'atar"; "2 lb" finds the bag).
+export const matches = (item, q) => found(q, item.name, item.place, item.buy);
 
 // Whether a jar at this level should go on the list.
 export const isLow = (item, pct) => pct != null && pct <= (item.lowPct > 0 ? item.lowPct : 20);
