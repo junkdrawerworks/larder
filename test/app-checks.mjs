@@ -275,6 +275,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await boughtChecks({ ctx, base, assert });
   await deleteLook({ ctx, base, assert });
   await worthChecks({ ctx, base, assert });
+  await (await import('./kit-checks.mjs')).draftChecks({ browser: ctx.browser(), base, assert, path: '#cumin', open: ['#app >> text=Edit'], field: 'f-note' });
   await onListChecks({ ctx, base, assert });
   await newJarChecks({ ctx, base, assert });
   await deleteChecks({ ctx, base, assert });

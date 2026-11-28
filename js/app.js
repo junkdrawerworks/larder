@@ -326,7 +326,8 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
     }
     ready = w;
   };
-  const asked = sheet({ title: it ? 'Edit ' + it.name : jar ? 'New spice jar' : 'New shelf item', danger: it ? 'Delete' : null, fields, check });
+  const asked = sheet({ title: it ? 'Edit ' + it.name : jar ? 'New spice jar' : 'New shelf item', danger: it ? 'Delete' : null, fields, check,
+    draft: 'item:' + (it?.id || `new-${kind}:${presetId || ''}`) });   // kept for this tab until Save or Cancel
   if (jar) unitBeside();
   const v = await asked;
   if (!v) return;
