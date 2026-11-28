@@ -273,6 +273,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await lateAnswers({ ctx, base, assert });
   await haChecks({ ctx, base, assert });
   await boughtChecks({ ctx, base, assert });
+  await deleteLook({ ctx, base, assert });
   await onListChecks({ ctx, base, assert });
   await newJarChecks({ ctx, base, assert });
   await deleteChecks({ ctx, base, assert });
@@ -455,6 +456,31 @@ async function haChecks({ ctx, base, assert }) {
     await p.goto(base + '#coffee');
     await p.waitForSelector('.notice.warn >> text=On the shopping list since');
   } finally { await phone.close(); }
+}
+
+// Delete's confirm, light and dark: its button is white (the card colour) with a red border and red words, as Delete
+// inside Edit, not a solid red beside Save's paprika; its words read at 4.5:1 or more.
+async function deleteLook({ ctx, base, assert }) {
+  const { contrast } = await import('./kit-checks.mjs');
+  for (const dark of [false, true]) {
+    const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: dark ? 'dark' : 'light', serviceWorkers: 'block' });
+    try {
+      const p = await phone.newPage();
+      await p.goto(base + '?demo#coffee');
+      await p.click('#app >> text=Edit');
+      const style = sel => p.locator(sel).evaluate(b => { const s = getComputedStyle(b); return { bg: s.backgroundColor, color: s.color, border: s.borderTopColor }; });
+      const save = await style('dialog[open] button[type=submit]'), inEdit = await style('dialog[open] .btn.danger');
+      await p.click('dialog[open] >> text=Delete');
+      await p.getByRole('dialog', { name: 'Delete Coffee beans?' }).waitFor();
+      const del = await style('dialog[open] button[type=submit]');
+      const panel = await p.evaluate(() => { const i = document.createElement('i'); i.style.color = getComputedStyle(document.documentElement).getPropertyValue('--panel'); document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; });
+      const scheme = dark ? 'dark' : 'light';
+      assert.equal(del.bg, panel, `${scheme}: the confirm's Delete isn't white (the card colour): ${del.bg}`);
+      assert.deepEqual([del.color, del.border], [inEdit.color, inEdit.color], `${scheme}: the confirm's Delete isn't red words and a red border, as Delete inside Edit`);
+      assert.notEqual(del.bg, save.bg, `${scheme}: the confirm's Delete is filled like Save`);
+      assert.ok(contrast(del.color, del.bg) >= 4.5, `${scheme}: the confirm's Delete is ${contrast(del.color, del.bg).toFixed(2)}:1`);
+    } finally { await phone.close(); }
+  }
 }
 
 // Ticked off on Home Assistant's list at the shop: its next pull marks the entries bought, and Larder, opened, marks

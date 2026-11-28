@@ -13,3 +13,6 @@
 .btns.settling { pointer-events: none; }   /* just after a press: a double tap's second tap presses nothing */
 .with-unit { display: flex; gap: 8px; } .with-unit input { flex: 1; min-width: 0; } .with-unit select { width: 5.5em; flex: none; }
 .net-hint:empty { display: none; }
+/* The red button of a confirm (Delete, Write over it): white with a red border and red words, like Delete inside Edit,
+   so it can't be taken for Save in Larder's paprika, which is a red too. The other apps keep the solid red. */
+dialog.sheet .sheet-bar .btn.danger:not(.ghost) { background: var(--panel); color: var(--bad); border-color: var(--bad); }
