@@ -43,9 +43,11 @@ function statusChip(it, s) {
 // While something is typed in the search, everything is searched, whichever tab was open: "You don't have it" means
 // nothing anywhere matched. A tab shows its own things and clears the search.
 const shown = () => filter.trim() ? items().filter(it => matches(it, filter)) : items().filter(it => tab === 'all' || (tab === 'jar') === (it.kind === 'jar'));
-// On the list: each line waiting for Home Assistant says since when, and once it has waited half an hour (Home
-// Assistant pulls every five minutes) a notice above the card says Home Assistant has stopped picking it up.
-const waitingLine = since => { const t = sinceText(since); return t ? `(waiting for Home Assistant since ${t})` : '(waiting for Home Assistant)'; };
+// On the list, at the top of the page whenever anything is on it (under every item it was 25,000 px down a long
+// larder): a row for each, opening the item, that says whether Home Assistant has it yet, and since when it has waited.
+// Once one has waited half an hour (Home Assistant pulls every five minutes) a notice above the card says Home
+// Assistant has stopped picking up the list.
+const waitingLine = since => { const t = sinceText(since); return t ? `Waiting for Home Assistant since ${t}` : 'Waiting for Home Assistant'; };
 function renderHome() {
   const list = shown(), rows = new Map(rowsFor(items(), weighs()).map(r => [r.item.id, r]));   // typing in the search reuses these
   const ha = haStatus(queue(), Date.now(), ledger.waiting('queue'));
@@ -73,13 +75,15 @@ function renderHome() {
   mount(listEl, list.length ? list.map(row) : empty());
   showTab();
   return [
+    ha.late ? h('div', { class: 'notice warn ha-late' }, h('p', {}, h('b', {}, ha.notice[0]), ' ', ha.notice[1])) : null,
+    listed.length ? h('section', { class: 'card on-list' }, h('h2', {}, 'On the list'),
+      h('ul', { class: 'rows' }, listed.map(it => { const since = waitedSince(it.id);
+        return h('li', {}, h('a', { class: 'row', href: '#' + it.id },
+          h('span', { class: 'main' }, h('span', { class: 't' }, it.buy || it.name), h('span', { class: 's' }, since != null ? waitingLine(since) : 'On Home Assistant\'s list')),
+          statusChip(it, rows.get(it.id)))); }))) : null,
     search,
     tabs,
     listEl,
-    ha.late ? h('div', { class: 'notice warn ha-late' }, h('p', {}, h('b', {}, ha.notice[0]), ' ', ha.notice[1])) : null,
-    listed.length ? h('section', { class: 'card' }, h('h2', {}, 'On the list'),
-      h('ul', { class: 'plain' }, listed.map(it => { const since = waitedSince(it.id);
-        return h('li', {}, h('a', { href: '#' + it.id }, it.buy || it.name), ' ', since != null ? h('small', {}, waitingLine(since)) : null); }))) : null,
     wait && list.length ? h('p', { class: 'empty' }, wait) : null,
     h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', disabled: !!wait, onclick: fresh(() => editItem(null, 'stock')) }, 'New shelf item'),
       h('button', { type: 'button', class: 'btn ghost', disabled: !!wait, onclick: fresh(() => editItem(null, 'jar')) }, 'New spice jar')),

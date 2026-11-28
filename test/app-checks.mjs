@@ -263,13 +263,51 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await stickerPage({ ctx, base, assert });
   // Back from an item 40 rows down lands where the list was
   const { backKeepsPlace } = await import('./kit-checks.mjs');
-  // every link, button and card header on the sample's screens is a 44 px target (the On the list links are mended with the list as rows)
-  await (await import('./kit-checks.mjs')).targetsAudit({ browser: ctx.browser(), base, assert, hashes: ['', '#coffee', '#smoked-paprika', '#garam', '#oregano', '#nothing'], skip: 'section.card ul.plain a' });
+  // every link, button and card header on the sample's screens is a 44 px target, the On the list rows too
+  await (await import('./kit-checks.mjs')).targetsAudit({ browser: ctx.browser(), base, assert, hashes: ['', '#coffee', '#smoked-paprika', '#garam', '#oregano', '#nothing'] });
   await backKeepsPlace({ browser: ctx.browser(), base, assert, app: 'larder', colls: { weighs: [], queue: [],
     items: Array.from({ length: 50 }, (_, i) => ({ id: `thing-${i + 1}`, kind: 'stock', name: `Thing ${String(i + 1).padStart(2, '0')}`, place: 'Pantry', state: 'ok', stateAt: 1e12 })) } });
   await restockLeave({ ctx, base, assert });
   await lateAnswers({ ctx, base, assert });
   await haChecks({ ctx, base, assert });
+  await onListChecks({ ctx, base, assert });
+}
+
+// What's on the shopping list is at the top of the home page, above the search, however many items there are: each
+// entry a row a thumb can hit, saying whether Home Assistant has it yet, opening the item; a long list text with no
+// spaces wraps inside the row.
+async function onListChecks({ ctx, base, assert }) {
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const page = await phone.newPage();
+    await page.goto(base + '?demo');
+    await page.waitForSelector('.list .row');
+    await page.evaluate(() => { const { ledger, render } = window.__larder, now = Date.now();
+      for (let i = 1; i <= 40; i++) ledger.put('items', { id: `thing-${i}`, kind: 'stock', name: `Thing ${String(i).padStart(2, '0')}`, place: 'Pantry', state: 'ok', stateAt: now });
+      ledger.put('items', { id: 'zest', kind: 'stock', name: 'Zest', buy: 'Lemon-zest-organic-two-ounce-jar-from-the-market-stall', state: 'out', stateAt: now - 60000 });
+      ledger.put('queue', { id: 'qz', item: 'zest', text: 'Lemon-zest-organic-two-ounce-jar-from-the-market-stall', why: 'out', at: now - 60000, synced: false });
+      render(); scrollTo(0, 0); });
+    const card = page.locator('section.on-list');
+    await card.waitFor({ timeout: 3000 });
+    assert.equal(await card.locator('h2').textContent(), 'On the list');
+    const rows = card.locator('a.row');
+    assert.deepEqual(await rows.evaluateAll(rs => rs.map(r => [r.getAttribute('href'), r.querySelector('.t').textContent, r.querySelector('.s').textContent.replace(/since .*/, 'since …')])),
+      [['#hvac-filters', 'Furnace filters 16x25x1 (2)', 'On Home Assistant\'s list'], ['#zest', 'Lemon-zest-organic-two-ounce-jar-from-the-market-stall', 'Waiting for Home Assistant since …']]);
+    for (const box of await rows.evaluateAll(rs => rs.map(r => { const b = r.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, h: b.height, right: b.right, sw: r.scrollWidth, cw: r.clientWidth }; }))) {
+      assert.ok(box.bottom <= 844, `a list entry is ${Math.round(box.top)} px down, below the screen`);
+      assert.ok(box.h >= 44, `a list entry is ${box.h} px tall`);
+      assert.ok(box.right <= 390 && box.sw <= box.cw, 'a long list text is cut off at the edge');
+    }
+    const [cardBox, search] = [await card.boundingBox(), await page.locator('.search').boundingBox()];
+    assert.ok(cardBox.y + cardBox.height <= search.y, 'the list isn\'t above the search');
+    await rows.last().click();
+    await page.waitForSelector('.tape >> text=Zest');
+    assert.equal(await page.evaluate(() => location.hash), '#zest');
+    // nothing on the list: no card
+    await page.evaluate(() => { const { ledger } = window.__larder; for (const it of ledger.docs('items')) if (it.state !== 'ok') ledger.put('items', { ...it, state: 'ok' }); location.hash = '#'; });
+    await page.waitForSelector('.search');
+    assert.equal(await page.locator('section.on-list').count(), 0);
+  } finally { await phone.close(); }
 }
 
 // Home Assistant stopped six days ago: each line waiting for it says since when, a notice above the card says it hasn't
@@ -299,9 +337,9 @@ async function haChecks({ ctx, base, assert }) {
     const want = haStatus(queue, Date.now());
     assert.equal(await p.locator('.ha-late').innerText(), want.line);
     assert.match(want.line, /^Home Assistant hasn't picked up the list since [A-Z][a-z]{2} \d{1,2}(, \d{4})? \(6 days\)\. Check it's running and the Larder automation is on\.$/);
-    assert.deepEqual(await p.locator('section.card ul.plain li').allInnerTexts(), [
-      `AA batteries (waiting for Home Assistant since ${sinceText(now - 6 * D)})`, `Coffee beans, 2 lb bag (waiting for Home Assistant since ${sinceText(now - 4 * D)})`, 'Furnace filters']);
-    const [notice, card] = [await p.locator('.ha-late').boundingBox(), await p.locator('section.card').boundingBox()];
+    assert.deepEqual(await p.locator('section.on-list a.row').evaluateAll(rs => rs.map(r => [r.querySelector('.t').textContent, r.querySelector('.s').textContent])), [
+      ['AA batteries', `Waiting for Home Assistant since ${sinceText(now - 6 * D)}`], ['Coffee beans, 2 lb bag', `Waiting for Home Assistant since ${sinceText(now - 4 * D)}`], ['Furnace filters', 'On Home Assistant\'s list']]);
+    const [notice, card] = [await p.locator('.ha-late').boundingBox(), await p.locator('section.on-list').boundingBox()];
     assert.ok(notice.y + notice.height <= card.y, 'the notice isn\'t above the On the list card');
     // a waiting item's page: waiting for Home Assistant since when; one it has picked up: on the list since when
     await p.goto(base + '#coffee');
@@ -313,7 +351,8 @@ async function haChecks({ ctx, base, assert }) {
     queue = queue.map(q => ({ ...q, synced: true, _updated: Date.now() }));
     await p.goto(base + '#');
     await p.reload();
-    await p.waitForFunction(() => document.querySelector('section.card') && !/waiting/.test(document.querySelector('section.card').textContent));
+    await p.waitForFunction(() => document.querySelector('section.on-list') && !/waiting/i.test(document.querySelector('section.on-list').textContent));
+    assert.deepEqual(await p.locator('section.on-list .s').allTextContents(), Array(3).fill('On Home Assistant\'s list'));
     assert.equal(await p.locator('.ha-late').count(), 0, 'the notice stayed once Home Assistant picked the list up');
     await p.goto(base + '#coffee');
     await p.waitForSelector('.notice.warn >> text=On the shopping list since');
