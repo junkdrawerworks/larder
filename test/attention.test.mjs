@@ -29,6 +29,19 @@ test("a jar Pinch put on the list counts, as Larder will mark it low; one from b
   assert.deepEqual(look(reader({ items, queue: [{ ...pinch('2026-11-25T12:00:00Z'), _deleted: true }] }), now), [], 'a deleted entry');
 });
 
+test("ticked off Home Assistant's list: not on the list any more, as Larder will mark it restocked when it next opens", async () => {
+  const { things } = await import('../js/attention.js');
+  const listedAt = T('2026-11-20T15:00:00Z');
+  const items = [{ id: 'coffee', name: 'Coffee beans', place: 'Pantry', state: 'low', stateAt: listedAt }, { id: 'rice', name: 'Rice', state: 'out', stateAt: listedAt }];
+  const entry = (item, bought) => ({ id: 'q-' + item, item, text: item, why: 'low', at: listedAt, synced: true, bought });
+  const queue = [entry('coffee', T('2026-11-22T21:30:00Z')), entry('rice', false)];
+  assert.deepEqual(look(reader({ items, queue }), now), [{ text: 'Larder: 1 on the list', href: './' }], 'a ticked-off item still counted');
+  assert.equal(things(reader({ items, queue }), now).find(t => t.name === 'Coffee beans').where, 'Pantry', 'Find anything says it\'s on the list');
+  // an older trip's tick (from before it went on the list again) doesn't take it off
+  const again = [{ ...items[0], stateAt: T('2026-11-25T12:00:00Z') }];
+  assert.deepEqual(look(reader({ items: again, queue }), now), [{ text: 'Larder: 1 on the list', href: './' }]);
+});
+
 test("Home Assistant not picking the list up is Larder's own notice", () => {
   const items = [{ id: 'rice', name: 'Rice', state: 'out', stateAt: T('2026-11-26T09:00:00') }];
   const queue = [{ id: 'q1', item: 'rice', text: 'Rice', why: 'out', at: T('2026-11-26T09:00:00'), synced: false, _updated: T('2026-11-26T09:00:00') },

@@ -3,11 +3,12 @@
 // in stock.js and its search's. No DOM and no ledger here: unit-tested in test/attention.test.mjs. (Pinch's weighings
 // aren't read: the list says what's low.)
 // read(coll): that collection's records, deleted ones left out. A link is relative to Larder's address.
-import { pinchLow, haStatus } from './stock.js';
+import { pinchLow, haStatus, listBought } from './stock.js';
 
 export const COLLS = ['items', 'queue'];
-// On the list: marked low or out, or listed by Pinch since its last restock (Larder marks that one low when it next opens).
-const listed = (item, queue) => item.state === 'low' || item.state === 'out' || !!pinchLow(item, queue);
+// On the list: marked low or out, or listed by Pinch since its last restock (Larder marks that one low when it next opens),
+// unless it was ticked off Home Assistant's list since it went on (Larder marks that one restocked when it next opens).
+const listed = (item, queue) => !listBought(item, queue) && (item.state === 'low' || item.state === 'out' || !!pinchLow(item, queue));
 
 // Needs a look: [{ text, href }], [] when nothing does. How many things are on the list ('Larder: 1 on the list'), and
 // Larder's own notice when Home Assistant has stopped picking the list up.
