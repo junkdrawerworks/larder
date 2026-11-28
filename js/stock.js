@@ -94,6 +94,20 @@ export function jarWeigh(item, weighs) {
   const w = latestWeighs(weighs.filter(x => x.item === item.id))[item.id];
   return w && when(w) >= jarSince(item) ? w : null;
 }
+// A jar's state from the newest weighing of each item (latestWeighs, worked out once for the whole page): its newest
+// weighing since the jar on the shelf now was started, what's left, and its age. All null for a shelf item.
+export function jarStateIn(item, latest, now = new Date()) {
+  if (item.kind !== 'jar') return { w: null, left: null, age: null };
+  const w = latest[item.id] && when(latest[item.id]) >= jarSince(item) ? latest[item.id] : null;
+  return { w, left: w ? left(item, w.gross) : null, age: freshness(item, now) };
+}
+// The home page's rows, [{ item, w, left, age }] in the items' order, from one pass over Pinch's log. The log only grows
+// (a row a weighing), and reading it for every jar made each keystroke in the search slower month by month.
+export function rowsFor(items, weighs, now = new Date()) {
+  const latest = latestWeighs(weighs);
+  return items.map(item => ({ item, ...jarStateIn(item, latest, now) }));
+}
+
 // A new jar of the same thing: off the list, bought today, its weighings start again from now, and the empty jar's
 // weight carries over (the same jar refilled, or the same brand's; Edit changes it).
 export function newJar(item, now = Date.now()) {

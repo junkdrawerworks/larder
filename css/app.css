@@ -8,7 +8,8 @@
 .row .chip + .chip { margin-left: -6px; }
 .jar .big b { font: 700 56px/1 var(--display); }
 .jar .big span { color: var(--ink2); }
-ul.plain { margin: 0; padding-left: 18px; } ul.plain li { margin: 4px 0; }
+.on-list .rows { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }   /* a thumb's row each; long text wraps */
+.on-list .row { min-height: 44px; padding: 8px 12px; background: var(--bg); }
 .btns.settling { pointer-events: none; }   /* just after a press: a double tap's second tap presses nothing */
 .with-unit { display: flex; gap: 8px; } .with-unit input { flex: 1; min-width: 0; } .with-unit select { width: 5.5em; flex: none; }
 .net-hint:empty { display: none; }

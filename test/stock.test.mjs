@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, haStatus, sinceText } from '../js/stock.js';
+import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, haStatus, sinceText, rowsFor } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -202,4 +202,28 @@ test('since when, in a few words: the time today, the day this week, the date be
   assert.equal(sinceText(new Date(2026, 10, 20, 23, 0).getTime(), now), 'Nov 20');
   assert.equal(sinceText(new Date(2025, 10, 30).getTime(), now), 'Nov 30, 2025');
   assert.equal(sinceText(1003, now), '', 'not a real time');
+});
+
+// Pinch's log only grows (a row a weighing), and the home page drew each jar's row from the whole log, twice: 0.8 s a
+// keystroke at 1,500 weighings. Its rows now come from one pass over the log, whatever the number of jars.
+test("the home page's rows read Pinch's log once, however many jars", () => {
+  const jars = Array.from({ length: 50 }, (_, i) => ({ id: 'j' + i, kind: 'jar', name: 'Jar ' + i, netG: 50, tareG: 100, bought: '2026-01-10' }));
+  const items = [...jars, { id: 'rice', kind: 'stock', name: 'Rice' }];
+  const log = [];
+  for (let k = 0; k < 20; k++) for (const j of jars) log.push({ id: `w${k}-${j.id}`, item: j.id, gross: 150 - k, at: Date.parse('2026-02-01') + k * 86400000 });
+  let passes = 0;
+  const counted = new Proxy(log, { get: (a, k) => { if (k === Symbol.iterator || ['filter', 'forEach', 'map', 'reduce', 'find', 'some'].includes(k)) passes++; return Reflect.get(a, k); } });
+  const now = new Date(2026, 10, 27);
+  const rows = rowsFor(items, counted, now);
+  assert.equal(passes, 1, `the log was read ${passes} times for ${items.length} rows`);
+  assert.deepEqual(rows.map(r => r.item.id), items.map(i => i.id), 'in the items\' order');
+  for (const r of rows.slice(0, 50)) {
+    assert.equal(r.w, jarWeigh(r.item, log), 'not the jar\'s newest weighing');
+    assert.deepEqual([r.left, r.age], [left(r.item, r.w.gross), freshness(r.item, now)]);
+  }
+  assert.deepEqual(rows[0].left, { g: 31, pct: 62 });
+  assert.deepEqual(rows.at(-1), { item: items.at(-1), w: null, left: null, age: null }, 'a shelf item has no jar state');
+  // a weighing from before the jar on the shelf now was started is the jar before it
+  const fresh = rowsFor([{ ...jars[0], jarAt: Date.parse('2026-03-01') }], log, now)[0];
+  assert.deepEqual([fresh.w, fresh.left], [null, null]);
 });

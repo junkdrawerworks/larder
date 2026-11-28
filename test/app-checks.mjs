@@ -114,6 +114,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.waitForSelector('.notice.warn >> text=Running low.');
   assert.match(await page.locator('.jar .big').innerText(), /^14%/);
   await page.click('text=Bought a new jar');
+  await page.click('dialog[open] >> text=Refilled the same jar');
   await page.waitForSelector('.notice.ok >> text=Restocked. Taken off the list before Home Assistant got it.');
   await page.waitForSelector('text=Empty: put it on the list');
   let jar = await page.locator('.jar').innerText();
@@ -263,13 +264,146 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await stickerPage({ ctx, base, assert });
   // Back from an item 40 rows down lands where the list was
   const { backKeepsPlace } = await import('./kit-checks.mjs');
-  // every link, button and card header on the sample's screens is a 44 px target (the On the list links are mended with the list as rows)
-  await (await import('./kit-checks.mjs')).targetsAudit({ browser: ctx.browser(), base, assert, hashes: ['', '#coffee', '#smoked-paprika', '#garam', '#oregano', '#nothing'], skip: 'section.card ul.plain a' });
+  // every link, button and card header on the sample's screens is a 44 px target, the On the list rows too
+  await (await import('./kit-checks.mjs')).targetsAudit({ browser: ctx.browser(), base, assert, hashes: ['', '#coffee', '#smoked-paprika', '#garam', '#oregano', '#nothing'] });
   await backKeepsPlace({ browser: ctx.browser(), base, assert, app: 'larder', colls: { weighs: [], queue: [],
     items: Array.from({ length: 50 }, (_, i) => ({ id: `thing-${i + 1}`, kind: 'stock', name: `Thing ${String(i + 1).padStart(2, '0')}`, place: 'Pantry', state: 'ok', stateAt: 1e12 })) } });
   await restockLeave({ ctx, base, assert });
   await lateAnswers({ ctx, base, assert });
   await haChecks({ ctx, base, assert });
+  await onListChecks({ ctx, base, assert });
+  await newJarChecks({ ctx, base, assert });
+  await deleteChecks({ ctx, base, assert });
+}
+
+// An item deleted while its list entry waits for Home Assistant: the entry is taken back in the same save, so Home
+// Assistant doesn't add a thing Larder no longer has. One another phone made before the delete reached it is taken
+// back when Larder next loads.
+async function deleteChecks({ ctx, base, assert }) {
+  const { DemoLedger } = await import(new URL('../js/kit/ledger.js', import.meta.url));
+  const listed = Date.now() - 86400000;
+  const google = new DemoLedger({ 'larder.items': [{ id: 'rice', kind: 'stock', name: 'Rice', state: 'ok', stateAt: listed }, { id: 'tea', kind: 'stock', name: 'Tea', state: 'ok', stateAt: listed }] });
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const batches = [];
+    await phone.route('https://script.google.com/**', async route => {
+      const body = JSON.parse(route.request().postData() || '{}');
+      if (body.op === 'batch') batches.push(body.ops.map(o => `${o.op} ${o.coll} ${o.id}`));
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(body)) });
+    });
+    await phone.addInitScript(() => { try { localStorage.getItem('larder.ledger') || localStorage.setItem('larder.ledger',
+      JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); } catch {} });
+    const p = await phone.newPage();
+    const synced = () => p.waitForFunction(() => window.__larder.ledger.pending === 0 && /^(Up to date|Saved)$/.test(document.querySelector('#sync').textContent));
+    await p.goto(base + '#rice');
+    await p.click('text=Opened the last one');
+    await p.waitForSelector('.notice.warn >> text=Out.');
+    await synced();
+    const entry = Object.values(google.store['larder.queue']).find(q => q.item === 'rice');
+    assert.equal(entry.synced, false);
+    batches.length = 0;
+    await p.click('#app >> text=Edit');
+    await p.click('dialog >> text=Delete');
+    await p.waitForSelector('dialog[open] >> text=It comes off the shopping list too: Home Assistant hasn\'t got it yet.');
+    await p.click('dialog[open] button[type=submit]');
+    await p.waitForSelector('.search');
+    await synced();
+    assert.equal(google.store['larder.items'].rice._deleted, true);
+    assert.equal(google.store['larder.queue'][entry.id]._deleted, true, 'deleted, and Home Assistant would still add it');
+    assert.deepEqual(batches.map(b => b.sort()), [[`del items rice`, `del queue ${entry.id}`].sort()], 'not in the same save');
+    // another phone listed tea just before this one's delete reached the sheet: taken back at the next load
+    google.handle({ op: 'put', app: 'larder', coll: 'queue', id: 'qt9', doc: { item: 'tea', text: 'Tea', why: 'low', at: Date.now(), synced: false } });
+    await p.evaluate(() => { window.__larder.ledger.del('items', 'tea'); });
+    await synced();
+    await p.reload();
+    await p.waitForFunction(() => window.__larder.ledger.gone('queue', 'qt9') && window.__larder.ledger.pending === 0, null, { timeout: 10000 }).catch(() => {});
+    assert.equal(google.store['larder.queue'].qt9._deleted, true, 'a deleted item\'s entry from another phone still goes to Home Assistant');
+  } finally { await phone.close(); }
+}
+
+// Bought a new jar asks which: the same jar refilled keeps its sticker; a new one from the store doesn't have one (the
+// old jar's went out with the old jar), so the page goes to the sticker panel, which says to stick and write a new one,
+// and Write sticker is the button to press until it's written. The question never says to set the jar on Pinch.
+async function newJarChecks({ ctx, base, assert }) {
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const page = await phone.newPage();
+    await page.addInitScript(fakeNfc);
+    await page.goto(base + '?demo#cinnamon-sticks');
+    await page.waitForSelector('.tape >> text=Cinnamon sticks');
+    await page.evaluate(() => { const { ledger, render } = window.__larder; ledger.put('items', { ...ledger.doc('items', 'cinnamon-sticks'), tagged: '2026-11-01' }); render(); });
+    const doc = () => page.evaluate(() => window.__larder.ledger.doc('items', 'cinnamon-sticks'));
+    const line = 'Stick a new sticker under the new jar and write it here. The old jar\'s sticker can go out with the jar.';
+    // refilled: as before, the sticker stays
+    await page.click('text=Bought a new jar');
+    const q = page.getByRole('dialog', { name: 'A new jar?' });
+    await q.waitFor({ timeout: 3000 });
+    assert.deepEqual(await q.locator('.sheet-bar button').allTextContents(), ['Refilled the same jar', 'Cancel', 'A new jar from the store']);
+    assert.doesNotMatch(await q.locator('form > p').textContent(), /Pinch/, 'the question says to set a jar on Pinch that has no sticker yet');
+    await q.locator('text=Refilled the same jar').click();
+    await page.waitForSelector('.jar >> text=Bought today');
+    assert.deepEqual([(await doc()).tagged, (await doc()).newSticker], ['2026-11-01', undefined]);
+    assert.equal(await page.locator('.nfc .state').textContent(), 'Written Nov 1, 2026.');
+    assert.match(await page.locator('.jar').innerText(), /Not weighed since it was bought\. Set it on Pinch\./);
+    // from the store: no sticker under it yet
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.click('text=Bought a new jar');
+    await q.waitFor();
+    await q.locator('button[type=submit]').click();
+    const said = page.locator('.nfc .msg', { hasText: line });
+    await said.waitFor({ timeout: 3000 });
+    await page.waitForTimeout(300);
+    const box = await said.boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= 844, `the sticker panel's line is ${Math.round(box.y)} px down, out of view`);
+    assert.equal(await page.locator('.nfc .state').count(), 0, 'the old jar\'s sticker still counts as written');
+    assert.equal(await page.locator('.nfc button', { hasText: 'Write sticker' }).getAttribute('class'), 'btn');
+    assert.match(await page.locator('.jar').innerText(), /Not weighed since it was bought\. Write its sticker below, then set it on Pinch\./);
+    assert.deepEqual([(await doc()).tagged, (await doc()).newSticker], [undefined, true]);
+    // written: the panel is as for any jar again
+    await page.click('text=Write sticker');
+    await page.waitForFunction(() => window.__nfc.writes.at(-1) === 'https://tag.junkdrawer.works/p/cinnamon-sticks');
+    await page.waitForFunction(() => /^Written /.test(document.querySelector('.nfc .state')?.textContent || ''));
+    assert.equal(await page.locator('.nfc .msg', { hasText: line }).count(), 0, 'the line stayed after the sticker was written');
+    assert.equal((await doc()).newSticker, undefined);
+    assert.match(await page.locator('.jar').innerText(), /Not weighed since it was bought\. Set it on Pinch\./);
+  } finally { await phone.close(); }
+}
+
+// What's on the shopping list is at the top of the home page, above the search, however many items there are: each
+// entry a row a thumb can hit, saying whether Home Assistant has it yet, opening the item; a long list text with no
+// spaces wraps inside the row.
+async function onListChecks({ ctx, base, assert }) {
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const page = await phone.newPage();
+    await page.goto(base + '?demo');
+    await page.waitForSelector('.list .row');
+    await page.evaluate(() => { const { ledger, render } = window.__larder, now = Date.now();
+      for (let i = 1; i <= 40; i++) ledger.put('items', { id: `thing-${i}`, kind: 'stock', name: `Thing ${String(i).padStart(2, '0')}`, place: 'Pantry', state: 'ok', stateAt: now });
+      ledger.put('items', { id: 'zest', kind: 'stock', name: 'Zest', buy: 'Lemon-zest-organic-two-ounce-jar-from-the-market-stall', state: 'out', stateAt: now - 60000 });
+      ledger.put('queue', { id: 'qz', item: 'zest', text: 'Lemon-zest-organic-two-ounce-jar-from-the-market-stall', why: 'out', at: now - 60000, synced: false });
+      render(); scrollTo(0, 0); });
+    const card = page.locator('section.on-list');
+    await card.waitFor({ timeout: 3000 });
+    assert.equal(await card.locator('h2').textContent(), 'On the list');
+    const rows = card.locator('a.row');
+    assert.deepEqual(await rows.evaluateAll(rs => rs.map(r => [r.getAttribute('href'), r.querySelector('.t').textContent, r.querySelector('.s').textContent.replace(/since .*/, 'since …')])),
+      [['#hvac-filters', 'Furnace filters 16x25x1 (2)', 'On Home Assistant\'s list'], ['#zest', 'Lemon-zest-organic-two-ounce-jar-from-the-market-stall', 'Waiting for Home Assistant since …']]);
+    for (const box of await rows.evaluateAll(rs => rs.map(r => { const b = r.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, h: b.height, right: b.right, sw: r.scrollWidth, cw: r.clientWidth }; }))) {
+      assert.ok(box.bottom <= 844, `a list entry is ${Math.round(box.top)} px down, below the screen`);
+      assert.ok(box.h >= 44, `a list entry is ${box.h} px tall`);
+      assert.ok(box.right <= 390 && box.sw <= box.cw, 'a long list text is cut off at the edge');
+    }
+    const [cardBox, search] = [await card.boundingBox(), await page.locator('.search').boundingBox()];
+    assert.ok(cardBox.y + cardBox.height <= search.y, 'the list isn\'t above the search');
+    await rows.last().click();
+    await page.waitForSelector('.tape >> text=Zest');
+    assert.equal(await page.evaluate(() => location.hash), '#zest');
+    // nothing on the list: no card
+    await page.evaluate(() => { const { ledger } = window.__larder; for (const it of ledger.docs('items')) if (it.state !== 'ok') ledger.put('items', { ...it, state: 'ok' }); location.hash = '#'; });
+    await page.waitForSelector('.search');
+    assert.equal(await page.locator('section.on-list').count(), 0);
+  } finally { await phone.close(); }
 }
 
 // Home Assistant stopped six days ago: each line waiting for it says since when, a notice above the card says it hasn't
@@ -299,9 +433,9 @@ async function haChecks({ ctx, base, assert }) {
     const want = haStatus(queue, Date.now());
     assert.equal(await p.locator('.ha-late').innerText(), want.line);
     assert.match(want.line, /^Home Assistant hasn't picked up the list since [A-Z][a-z]{2} \d{1,2}(, \d{4})? \(6 days\)\. Check it's running and the Larder automation is on\.$/);
-    assert.deepEqual(await p.locator('section.card ul.plain li').allInnerTexts(), [
-      `AA batteries (waiting for Home Assistant since ${sinceText(now - 6 * D)})`, `Coffee beans, 2 lb bag (waiting for Home Assistant since ${sinceText(now - 4 * D)})`, 'Furnace filters']);
-    const [notice, card] = [await p.locator('.ha-late').boundingBox(), await p.locator('section.card').boundingBox()];
+    assert.deepEqual(await p.locator('section.on-list a.row').evaluateAll(rs => rs.map(r => [r.querySelector('.t').textContent, r.querySelector('.s').textContent])), [
+      ['AA batteries', `Waiting for Home Assistant since ${sinceText(now - 6 * D)}`], ['Coffee beans, 2 lb bag', `Waiting for Home Assistant since ${sinceText(now - 4 * D)}`], ['Furnace filters', 'On Home Assistant\'s list']]);
+    const [notice, card] = [await p.locator('.ha-late').boundingBox(), await p.locator('section.on-list').boundingBox()];
     assert.ok(notice.y + notice.height <= card.y, 'the notice isn\'t above the On the list card');
     // a waiting item's page: waiting for Home Assistant since when; one it has picked up: on the list since when
     await p.goto(base + '#coffee');
@@ -313,7 +447,8 @@ async function haChecks({ ctx, base, assert }) {
     queue = queue.map(q => ({ ...q, synced: true, _updated: Date.now() }));
     await p.goto(base + '#');
     await p.reload();
-    await p.waitForFunction(() => document.querySelector('section.card') && !/waiting/.test(document.querySelector('section.card').textContent));
+    await p.waitForFunction(() => document.querySelector('section.on-list') && !/waiting/i.test(document.querySelector('section.on-list').textContent));
+    assert.deepEqual(await p.locator('section.on-list .s').allTextContents(), Array(3).fill('On Home Assistant\'s list'));
     assert.equal(await p.locator('.ha-late').count(), 0, 'the notice stayed once Home Assistant picked the list up');
     await p.goto(base + '#coffee');
     await p.waitForSelector('.notice.warn >> text=On the shopping list since');
