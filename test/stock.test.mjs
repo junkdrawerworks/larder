@@ -203,6 +203,17 @@ test('since when, in a few words: the time today, the day this week, the date be
   assert.equal(sinceText(new Date(2025, 10, 30).getTime(), now), 'Nov 30, 2025');
   assert.equal(sinceText(1003, now), '', 'not a real time');
 });
+test('Pinch keeps one weighing a jar, under the jar\'s id, beside the rows from when it added one a weighing', () => {
+  // the rows a Pinch that added a row a weighing left (ids the ledger made up), then the jar's own row, put over by each
+  // weighing since; a weighing with no clock goes by when the ledger got it
+  const old = [{ id: '1a2b3c4d', item: 'cumin', gross: 230, at: 1000, _updated: 1001 }, { id: '5e6f7a8b', item: 'cumin', gross: 220, at: 2000, _updated: 2001 }];
+  const own = { id: 'cumin', item: 'cumin', gross: 205.4, at: 3000, _updated: 3001, from: 'pinch' };
+  assert.equal(latestWeighs([...old, own]).cumin, own, 'the jar\'s own row, newest, counts');
+  assert.equal(latestWeighs([own, ...old]).cumin, own, 'in any order');
+  assert.equal(latestWeighs([...old, { ...own, at: undefined, _updated: 2500 }]).cumin.gross, 205.4, 'untimed, by when the ledger got it');
+  assert.equal(jarWeigh({ id: 'cumin', jarAt: 2500 }, [...old, own]), own, 'a new jar started between them: its own row');
+  assert.deepEqual(rowsFor([{ id: 'cumin', kind: 'jar', netG: 42.5, tareG: 196 }], [...old, own])[0].left, { g: 9.4, pct: 22 });
+});
 
 // Pinch's log only grows (a row a weighing), and the home page drew each jar's row from the whole log, twice: 0.8 s a
 // keystroke at 1,500 weighings. Its rows now come from one pass over the log, whatever the number of jars.
