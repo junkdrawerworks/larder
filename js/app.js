@@ -4,7 +4,7 @@ import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayTex
 import { Ledger, watchConnectLinks, refusal, refusedLine, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, isLow, queueEntry, when, latestWeighs, jarStateIn, rowsFor, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, haStatus, sinceText } from './stock.js';
+import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, isLow, queueEntry, when, latestWeighs, jarStateIn, rowsFor, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, worthReplacing, listedFor, haStatus, sinceText } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -27,9 +27,10 @@ const jarState = it => jarStateIn(it, latestWeighs(weighs()));
 const AGE = { fresh: ['ok', 'fresh'], fading: ['warn', 'fading'], old: ['bad', 'old'] };
 const SINCE = Date.UTC(2020, 0, 1);   // an older stateAt isn't a real time (the sample used to say 1: Dec 31, 1969)
 
-function statusChip(it, s) {
+// list: the queue, for a jar on the list to be replaced (Replace it), which says so rather than low
+function statusChip(it, s, list = []) {
   if (it.state === 'out') return h('span', { class: 'chip bad' }, 'out');
-  if (it.state === 'low') return h('span', { class: 'chip warn' }, 'low');
+  if (it.state === 'low') return h('span', { class: 'chip warn' }, listedFor(it, list) === 'old' ? 'replace' : 'low');
   if (it.kind === 'jar') {
     if (overNet(it, s.left)) return h('span', { class: 'chip warn' }, 'check');
     // a low jar says so in words, not only in amber (the two chips look alike to red-green colour blindness)
@@ -50,7 +51,7 @@ const shown = () => filter.trim() ? items().filter(it => matches(it, filter)) : 
 const waitingLine = since => { const t = sinceText(since); return t ? `Waiting for Home Assistant since ${t}` : 'Waiting for Home Assistant'; };
 function renderHome() {
   const list = shown(), rows = new Map(rowsFor(items(), weighs()).map(r => [r.item.id, r]));   // typing in the search reuses these
-  const ha = haStatus(queue(), Date.now(), ledger.waiting('queue'));
+  const q = queue(), ha = haStatus(q, Date.now(), ledger.waiting('queue')), old = worthReplacing(items());
   const waitedSince = id => { const w = ha.waiting.filter(x => x.item === id).map(when); return w.length ? Math.min(...w) : null; };
   const listed = items().filter(it => it.state === 'low' || it.state === 'out'), wait = ledger.notReady('items');
   const search = h('input', { class: 'search', type: 'search', placeholder: 'Do I have…', value: filter, 'aria-label': 'Search', oninput: e => { filter = e.target.value; renderList(); } });
@@ -70,7 +71,7 @@ function renderHome() {
     return h('li', {}, h('a', { class: 'row', href: '#' + it.id },
       h('span', { class: 'main' }, h('span', { class: 't' }, it.name), sub ? h('span', { class: 's' }, sub) : null),
       s?.age && s.age.state !== 'fresh' ? h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]) : null,
-      statusChip(it, s)));
+      statusChip(it, s, q)));
   };
   mount(listEl, list.length ? list.map(row) : empty());
   showTab();
@@ -80,7 +81,10 @@ function renderHome() {
       h('ul', { class: 'rows' }, listed.map(it => { const since = waitedSince(it.id);
         return h('li', {}, h('a', { class: 'row', href: '#' + it.id },
           h('span', { class: 'main' }, h('span', { class: 't' }, it.buy || it.name), h('span', { class: 's' }, since != null ? waitingLine(since) : 'On Home Assistant\'s list')),
-          statusChip(it, rows.get(it.id)))); }))) : null,
+          statusChip(it, rows.get(it.id), q))); }))) : null,
+    // the spices to buy fresh at the shop, by McCormick's times, without opening every jar for its chip
+    old.length ? h('section', { class: 'card worth' }, h('p', {}, h('b', {}, 'Worth replacing: '),
+      old.map(({ item: it, age }, i) => [i ? ', ' : '', h('a', { href: '#' + it.id }, it.name), ` (${age})`]))) : null,
     search,
     tabs,
     listEl,
@@ -200,7 +204,7 @@ function renderItem(it) {
   const jar = it.kind === 'jar';
   const s = jar ? jarState(it) : null;
   const t = jar ? tare(it) : null;
-  const onList = it.state === 'low' || it.state === 'out';
+  const onList = it.state === 'low' || it.state === 'out', replace = listedFor(it, queue()) === 'old';
   // still waiting for Home Assistant: since when its entry went on the list, instead of "On the shopping list since"
   const unsent = onList ? onTheList(it, queue()).unsent.map(when) : [], waitSince = unsent.length ? sinceText(Math.min(...unsent)) : '';
   const done = restocked[it.id], justNow = !onList && done && done.stateAt === it.stateAt && Date.now() - done.at < 60000;
@@ -209,7 +213,7 @@ function renderItem(it) {
     h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')),
     h('div', { class: 'tape-wrap' }, h('span', { class: 'tape-cap' }, jar ? (TYPES[it.type] || TYPES.other).label : 'Shelf'), h('div', { class: 'tape' }, it.name)),
     it.place ? h('p', { class: 'where' }, h('b', {}, 'Kept: '), it.place) : null,
-    onList ? h('div', { class: 'notice warn' }, h('p', {}, h('b', {}, it.state === 'out' ? 'Out. ' : 'Running low. '),
+    onList ? h('div', { class: 'notice warn' }, h('p', {}, h('b', {}, it.state === 'out' ? 'Out. ' : replace ? 'To replace. ' : 'Running low. '),
       unsent.length ? (waitSince ? `Waiting for Home Assistant since ${waitSince}.` : 'Waiting for Home Assistant.')
         : it.stateAt > SINCE ? `On the shopping list since ${dayText(today(new Date(it.stateAt)))}.` : 'On the shopping list.'))
       : justNow ? h('div', { class: 'notice ok', role: 'status', style: done.h ? `min-height:${done.h}px` : null },
@@ -232,7 +236,9 @@ function renderItem(it) {
     h('div', { class: 'btns stack' + calm },
       onList ? h('button', { type: 'button', class: 'btn big', onclick: () => jar ? boughtJar(it, t) : restock(it) }, jar ? 'Bought a new jar' : 'Restocked')
         : [h('button', { type: 'button', class: 'btn big', onclick: () => mark(it, 'out', 'out') }, jar ? 'Empty: put it on the list' : 'Opened the last one'),
-           h('button', { type: 'button', class: 'btn ghost wide', onclick: () => mark(it, 'low', 'low') }, 'Running low')]),
+           h('button', { type: 'button', class: 'btn ghost wide', onclick: () => mark(it, 'low', 'low') }, 'Running low'),
+           // fading or old by McCormick's times, though not low: on the list to buy a fresh jar
+           jar && s.age && s.age.state !== 'fresh' ? h('button', { type: 'button', class: 'btn ghost wide replace', onclick: () => mark(it, 'low', 'old') }, 'Replace it: put it on the list') : null]),
     jar && !onList ? h('div', { class: 'btns' + calm }, h('button', { type: 'button', class: 'btn ghost', onclick: () => boughtJar(it, t) }, 'Bought a new jar')) : null,
     it.buy ? h('p', { class: 'muted' }, 'On the list as: ', h('b', {}, it.buy)) : null,
     it.note ? h('p', {}, it.note) : null,

@@ -274,6 +274,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await haChecks({ ctx, base, assert });
   await boughtChecks({ ctx, base, assert });
   await deleteLook({ ctx, base, assert });
+  await worthChecks({ ctx, base, assert });
   await onListChecks({ ctx, base, assert });
   await newJarChecks({ ctx, base, assert });
   await deleteChecks({ ctx, base, assert });
@@ -455,6 +456,38 @@ async function haChecks({ ctx, base, assert }) {
     assert.equal(await p.locator('.ha-late').count(), 0, 'the notice stayed once Home Assistant picked the list up');
     await p.goto(base + '#coffee');
     await p.waitForSelector('.notice.warn >> text=On the shopping list since');
+  } finally { await phone.close(); }
+}
+
+// At the shop: the home page's card names every fading or old jar, oldest first, each opening its page; Replace it on a
+// fading jar's page puts it on the list though it isn't low, says so on its page and its chip, and it leaves the card.
+async function worthChecks({ ctx, base, assert }) {
+  const { ageText } = await import(new URL('../js/kit/ui.js', import.meta.url));
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const p = await phone.newPage();
+    await p.goto(base + '?demo');
+    await p.waitForSelector('.list .row');
+    assert.equal(await p.locator('section.worth').innerText(), `Worth replacing: Cumin, ground (${ageText('2023-06-01')}), Oregano (${ageText('2025-09-14')})`);
+    const card = await p.locator('section.worth').boundingBox(), search = await p.locator('.search').boundingBox();
+    assert.ok(card.y + card.height <= search.y, 'the card isn\'t above the search');
+    await p.click('section.worth >> text=Oregano');
+    await p.waitForSelector('.tape >> text=Oregano');
+    await p.click('text=Replace it: put it on the list');
+    await p.waitForSelector('.notice.warn >> text=To replace.');
+    await p.waitForSelector('.toast.show >> text=On the list. Home Assistant picks it up within five minutes.');
+    const q = await p.evaluate(() => window.__larder.ledger.docs('queue').filter(x => x.item === 'oregano'));
+    assert.deepEqual(q.map(x => [x.why, x.text, x.synced]), [['old', 'Oregano', false]]);
+    assert.equal(await p.locator('text=Replace it: put it on the list').count(), 0, 'still offered once it was on the list');
+    await p.click('text=‹ Everything');
+    await p.waitForSelector('section.on-list');
+    assert.deepEqual(await p.locator('section.on-list a.row').evaluateAll(rs => rs.map(r => [r.querySelector('.t').textContent, r.querySelector('.chip').textContent])),
+      [['Furnace filters 16x25x1 (2)', 'low'], ['Oregano', 'replace']]);
+    assert.equal(await p.locator('section.worth').innerText(), `Worth replacing: Cumin, ground (${ageText('2023-06-01')})`);
+    // a fresh jar isn't offered it
+    await p.goto(base + '?demo#smoked-paprika');
+    await p.waitForSelector('.tape >> text=Smoked paprika');
+    assert.equal(await p.locator('text=Replace it: put it on the list').count(), 0, 'a fresh jar offered Replace it');
   } finally { await phone.close(); }
 }
 

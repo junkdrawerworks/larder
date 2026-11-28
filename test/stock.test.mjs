@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, haStatus, sinceText, rowsFor } from '../js/stock.js';
+import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, worthReplacing, listedFor, haStatus, sinceText, rowsFor } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -257,4 +257,24 @@ test('ticked off Home Assistant\'s list: the entry marked bought restocks its it
   const cumin = { id: 'cumin', kind: 'jar', name: 'Cumin', state: 'out', stateAt: listed, bought: '2023-06-01', netG: 42.5, fullG: 238.5, tagged: '2023-06-02' };
   const jar = boughtDoc(cumin, { ...got, item: 'cumin' });
   assert.deepEqual([jar.state, jar.stateAt, jar.bought, jar.jarAt, jar.tareG, jar.fullG, jar.newSticker, 'tagged' in jar], ['ok', ticked, '2026-11-22', ticked, 196, null, true, false]);
+});
+
+test('worth replacing: the fading and old jars not on the list already, oldest first, with their ages', () => {
+  const now = new Date(2026, 10, 26);
+  const jar = (id, name, type, bought, more = {}) => ({ id, name, kind: 'jar', type, bought, state: 'ok', ...more });
+  const items = [jar('oregano', 'Oregano', 'herb', '2025-09-14'), jar('cumin', 'Cumin, ground', 'ground', '2023-06-01'),
+    jar('paprika', 'Smoked paprika', 'ground', '2026-02-10'),                                  // fresh
+    jar('sage', 'Sage', 'herb', '2021-01-01', { state: 'low', stateAt: 5 }),                   // on the list already
+    jar('mace', 'Mace', 'ground'),                                                               // no bought date
+    { id: 'coffee', name: 'Coffee beans', kind: 'stock', bought: '2020-01-01', state: 'ok' },  // not a jar
+    jar('bay', 'Bay leaves', 'herb', '2023-06-01')];
+  assert.deepEqual(worthReplacing(items, now).map(x => `${x.item.name} (${x.age})`), ['Bay leaves (3.4 yr)', 'Cumin, ground (3.4 yr)', 'Oregano (14 mo)']);
+  assert.deepEqual(worthReplacing([], now), []);
+});
+test('why it is on the list: Replace it says old, until it is restocked', () => {
+  const it = { id: 'oregano', state: 'low', stateAt: 100 };
+  assert.equal(listedFor(it, [{ item: 'oregano', why: 'old', at: 100 }]), 'old');
+  assert.equal(listedFor(it, [{ item: 'oregano', why: 'old', at: 50 }, { item: 'oregano', why: 'pinch', at: 100 }]), 'pinch', 'an older listing\'s entry');
+  assert.equal(listedFor({ ...it, state: 'ok' }, [{ item: 'oregano', why: 'old', at: 100 }]), null);
+  assert.equal(listedFor(it, [{ item: 'oregano', why: 'old', at: 100, _deleted: true }]), null);
 });

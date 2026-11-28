@@ -1,6 +1,6 @@
 // The arithmetic behind Larder: how much is left in a jar, how old it is, and when to put something on the list.
 // No DOM here, so it is unit-tested.
-import { monthsSince, parseDay, today, daysSince } from './kit/ui.js';
+import { monthsSince, parseDay, today, daysSince, ageText } from './kit/ui.js';
 
 // McCormick's guide to how long spices keep their flavour (quality, not safety): the first number is when it starts
 // to fade, the second when it's really past it.
@@ -70,6 +70,14 @@ export function freshness(item, now = new Date()) {
   const m = monthsSince(item.bought, now);
   const fresh = item.freshMonths > 0 ? item.freshMonths : t.fresh;
   return { months: m, state: m < fresh ? 'fresh' : m < Math.max(t.old, fresh) ? 'fading' : 'old' };
+}
+
+// The jars worth replacing by McCormick's times (fading or old) that aren't on the list already, oldest first:
+// [{ item, age: '3.4 yr' }], for the home page's card ("Worth replacing: Cumin, ground (3.4 yr), Oregano (14 mo)").
+export function worthReplacing(items, now = new Date()) {
+  return items.filter(it => it.kind === 'jar' && (it.state || 'ok') === 'ok' && freshness(it, now)?.state !== 'fresh' && freshness(it, now))
+    .sort((a, b) => parseDay(a.bought) - parseDay(b.bought) || a.name.localeCompare(b.name))
+    .map(item => ({ item, age: ageText(item.bought, now) }));
 }
 
 // When a weighing or a list entry happened: its own time, or, from a Pinch that has no clock yet (it sends a weighing
@@ -148,6 +156,14 @@ export function leftovers(item, queue) {
   if ((item.state || 'ok') !== 'ok') return [];
   return queue.filter(q => q.item === item.id && !q.synced && !q._deleted && when(q) < (item.stateAt || 0));
 }
+// Why it's on the list now: the newest entry since it last went on ('old' for Replace it, 'low', 'out', 'pinch'), or
+// null when it isn't on the list.
+export function listedFor(item, queue) {
+  if (item.state !== 'low' && item.state !== 'out') return null;
+  const mine = queue.filter(q => q.item === item.id && !q._deleted && when(q) >= (item.stateAt || 0)).sort((a, b) => when(b) - when(a));
+  return mine[0]?.why || null;
+}
+
 // Ticked off Home Assistant's list: the entry Home Assistant added for this item since it went on the list, marked
 // bought (Home Assistant's time) at its next pull, or null. Larder then marks the item restocked (boughtDoc), as of that
 // time, so the next look finds it ok and changes nothing; an entry from before the item last went on the list is an
