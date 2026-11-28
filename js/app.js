@@ -65,7 +65,7 @@ function renderHome() {
     showTab();
   }
   const row = it => {
-    const s = it.kind === 'jar' ? rows.get(it.id) : null;
+    const s = it.kind === 'jar' ? (rows.get(it.id) || jarState(it)) : null;   // a jar another tab saved since the page was drawn
     const sub = [it.place, s?.age ? (daysSince(it.bought) < 1 ? 'bought today' : ageText(it.bought) + ' old') : null].filter(Boolean).join(' · ');
     return h('li', {}, h('a', { class: 'row', href: '#' + it.id },
       h('span', { class: 'main' }, h('span', { class: 't' }, it.name), sub ? h('span', { class: 's' }, sub) : null),

@@ -261,6 +261,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await keyboardChecks({ ctx, base, assert });
   await ledgerChecks({ page, ctx, base, assert, problems });
   await secondDevice({ ctx, base, assert });
+  await searchFreshJar({ ctx, base, assert });
   await stickerPage({ ctx, base, assert });
   // Back from an item 40 rows down lands where the list was
   const { backKeepsPlace } = await import('./kit-checks.mjs');
@@ -640,6 +641,35 @@ async function secondDevice({ ctx, base, assert }) {
     assert.equal(google.store['larder.items'].cumin, undefined, 'saved over the sheet before the ledger answered');
     assert.deepEqual(errors, [], 'errors on the laptop');
   } finally { await laptop.close(); }
+}
+
+// A jar another tab has just saved, read by a search typed before that tab's storage event has drawn the page again:
+// the home page's rows were worked out without it, and the search still shows it, with its chip.
+async function searchFreshJar({ ctx, base, assert }) {
+  const { DemoLedger } = await import(new URL('../js/kit/ledger.js', import.meta.url));
+  const google = new DemoLedger({ 'larder.items': [{ id: 'olive-oil', kind: 'stock', name: 'Olive oil', place: 'Pantry', state: 'ok' }] });
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  const errors = [];
+  phone.on('page', p => p.on('pageerror', e => errors.push(e.message)));
+  try {
+    await phone.route('https://script.google.com/**', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(JSON.parse(route.request().postData() || '{}'))) }));
+    await phone.addInitScript(() => { try { localStorage.getItem('larder.ledger') || localStorage.setItem('larder.ledger',
+      JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); } catch {} });
+    const p = await phone.newPage();
+    await p.goto(base);
+    await p.waitForSelector('.row >> text=Olive oil', { timeout: 10000 });
+    // the other tab's save, as it lands in this phone's storage (a page never gets a storage event for its own writes)
+    await p.evaluate(() => {
+      const m = JSON.parse(localStorage.getItem('larder.m.items')), now = Date.now();
+      m.docs.cumin = { id: 'cumin', kind: 'jar', name: 'Cumin', type: 'ground', netG: 56, netUnit: 'oz', bought: new Date().toISOString().slice(0, 10), jarAt: now, state: 'ok', stateAt: now, _updated: now };
+      localStorage.setItem('larder.m.items', JSON.stringify(m));
+      localStorage.setItem('larder.rev', 'another-tab-' + now);
+    });
+    await p.fill('.search', 'cum');
+    await p.waitForTimeout(300);
+    assert.deepEqual(errors, [], 'the search broke on a jar the page hadn\'t drawn yet');
+    assert.deepEqual(await p.locator('.list .row').evaluateAll(rs => rs.map(r => [r.querySelector('.t').textContent, r.querySelector('.chip:last-child')?.textContent])), [['Cumin', 'have']]);
+  } finally { await phone.close(); }
 }
 
 // Two tabs of Larder on one phone (the installed app left open, and the tab a sticker tap opens), connected to a
