@@ -37,3 +37,24 @@ test("Home Assistant not picking the list up is Larder's own notice", () => {
     { text: 'Larder: Home Assistant hasn\'t picked up the list since Nov 20 (6 days).', href: './' }]);
   assert.deepEqual(look(reader({ items, queue }), new Date(2026, 10, 26, 9, 20)), [{ text: 'Larder: 1 on the list', href: './' }], 'waiting 20 minutes: not yet');
 });
+
+test("Find anything is Larder's own search: name, place and list text, by name, with where it's kept and whether it's on the list", async () => {
+  const { things } = await import('../js/attention.js');
+  const { matches } = await import('../js/stock.js');
+  const { found } = await import('../js/kit/find.js');
+  const all = things(reader(data));
+  assert.deepEqual(all.find(t => t.href === '#cumin'), { name: 'Cumin, ground', where: 'Spice drawer', href: '#cumin', texts: ['Cumin, ground', 'Spice drawer', undefined] });
+  assert.equal(all.find(t => t.href === '#hvac-filters').where, 'Basement shelf · on the list');
+  // what Switchboard finds is what Larder's box finds, in the same order (app.js shown(): items by name, stock.js matches)
+  const items = [...SAMPLE['larder.items']].sort((a, b) => a.name.localeCompare(b.name));
+  for (const q of ['ground cumin', 'drawer', '16x25', '2 lb', 'jalapeno', 'aa ', '']) {
+    assert.deepEqual(all.filter(t => found(q, ...t.texts)).map(t => t.href), items.filter(it => matches(it, q)).map(it => '#' + it.id), q);
+  }
+});
+
+test('Check a tag: a sticker names its item and where it is kept', async () => {
+  const { tags } = await import('../js/attention.js');
+  assert.deepEqual(tags(reader(data)).cumin, { name: 'Cumin, ground', where: 'Spice drawer' });
+  assert.equal(Object.keys(tags(reader(data))).length, 8);
+  assert.deepEqual(tags(reader({})), {});
+});
