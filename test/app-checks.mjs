@@ -272,6 +272,10 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await restockLeave({ ctx, base, assert });
   await lateAnswers({ ctx, base, assert });
   await haChecks({ ctx, base, assert });
+  await boughtChecks({ ctx, base, assert });
+  await deleteLook({ ctx, base, assert });
+  await worthChecks({ ctx, base, assert });
+  await (await import('./kit-checks.mjs')).draftChecks({ browser: ctx.browser(), base, assert, path: '#cumin', open: ['#app >> text=Edit'], field: 'f-note' });
   await onListChecks({ ctx, base, assert });
   await newJarChecks({ ctx, base, assert });
   await deleteChecks({ ctx, base, assert });
@@ -453,6 +457,109 @@ async function haChecks({ ctx, base, assert }) {
     assert.equal(await p.locator('.ha-late').count(), 0, 'the notice stayed once Home Assistant picked the list up');
     await p.goto(base + '#coffee');
     await p.waitForSelector('.notice.warn >> text=On the shopping list since');
+  } finally { await phone.close(); }
+}
+
+// At the shop: the home page's card names every fading or old jar, oldest first, each opening its page; Replace it on a
+// fading jar's page puts it on the list though it isn't low, says so on its page and its chip, and it leaves the card.
+async function worthChecks({ ctx, base, assert }) {
+  const { ageText } = await import(new URL('../js/kit/ui.js', import.meta.url));
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const p = await phone.newPage();
+    await p.goto(base + '?demo');
+    await p.waitForSelector('.list .row');
+    assert.equal(await p.locator('section.worth').innerText(), `Worth replacing: Cumin, ground (${ageText('2023-06-01')}), Oregano (${ageText('2025-09-14')})`);
+    const card = await p.locator('section.worth').boundingBox(), search = await p.locator('.search').boundingBox();
+    assert.ok(card.y + card.height <= search.y, 'the card isn\'t above the search');
+    await p.click('section.worth >> text=Oregano');
+    await p.waitForSelector('.tape >> text=Oregano');
+    await p.click('text=Replace it: put it on the list');
+    await p.waitForSelector('.notice.warn >> text=To replace.');
+    await p.waitForSelector('.toast.show >> text=On the list. Home Assistant picks it up within five minutes.');
+    const q = await p.evaluate(() => window.__larder.ledger.docs('queue').filter(x => x.item === 'oregano'));
+    assert.deepEqual(q.map(x => [x.why, x.text, x.synced]), [['old', 'Oregano', false]]);
+    assert.equal(await p.locator('text=Replace it: put it on the list').count(), 0, 'still offered once it was on the list');
+    await p.click('text=‹ Everything');
+    await p.waitForSelector('section.on-list');
+    assert.deepEqual(await p.locator('section.on-list a.row').evaluateAll(rs => rs.map(r => [r.querySelector('.t').textContent, r.querySelector('.chip').textContent])),
+      [['Furnace filters 16x25x1 (2)', 'low'], ['Oregano', 'replace']]);
+    assert.equal(await p.locator('section.worth').innerText(), `Worth replacing: Cumin, ground (${ageText('2023-06-01')})`);
+    // a fresh jar isn't offered it
+    await p.goto(base + '?demo#smoked-paprika');
+    await p.waitForSelector('.tape >> text=Smoked paprika');
+    assert.equal(await p.locator('text=Replace it: put it on the list').count(), 0, 'a fresh jar offered Replace it');
+  } finally { await phone.close(); }
+}
+
+// Delete's confirm, light and dark: its button is white (the card colour) with a red border and red words, as Delete
+// inside Edit, not a solid red beside Save's paprika; its words read at 4.5:1 or more.
+async function deleteLook({ ctx, base, assert }) {
+  const { contrast } = await import('./kit-checks.mjs');
+  for (const dark of [false, true]) {
+    const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: dark ? 'dark' : 'light', serviceWorkers: 'block' });
+    try {
+      const p = await phone.newPage();
+      await p.goto(base + '?demo#coffee');
+      await p.click('#app >> text=Edit');
+      const style = sel => p.locator(sel).evaluate(b => { const s = getComputedStyle(b); return { bg: s.backgroundColor, color: s.color, border: s.borderTopColor }; });
+      const save = await style('dialog[open] button[type=submit]'), inEdit = await style('dialog[open] .btn.danger');
+      await p.click('dialog[open] >> text=Delete');
+      await p.getByRole('dialog', { name: 'Delete Coffee beans?' }).waitFor();
+      const del = await style('dialog[open] button[type=submit]');
+      const panel = await p.evaluate(() => { const i = document.createElement('i'); i.style.color = getComputedStyle(document.documentElement).getPropertyValue('--panel'); document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; });
+      const scheme = dark ? 'dark' : 'light';
+      assert.equal(del.bg, panel, `${scheme}: the confirm's Delete isn't white (the card colour): ${del.bg}`);
+      assert.deepEqual([del.color, del.border], [inEdit.color, inEdit.color], `${scheme}: the confirm's Delete isn't red words and a red border, as Delete inside Edit`);
+      assert.notEqual(del.bg, save.bg, `${scheme}: the confirm's Delete is filled like Save`);
+      assert.ok(contrast(del.color, del.bg) >= 4.5, `${scheme}: the confirm's Delete is ${contrast(del.color, del.bg).toFixed(2)}:1`);
+    } finally { await phone.close(); }
+  }
+}
+
+// Ticked off on Home Assistant's list at the shop: its next pull marks the entries bought, and Larder, opened, marks
+// those items restocked (a jar as a new one from the store, waiting for its sticker) and says so once. An older trip's
+// entry, bought, doesn't restock what's on the list now; opened again, nothing more is written or said.
+async function boughtChecks({ ctx, base, assert }) {
+  const { DemoLedger } = await import(new URL('../js/kit/ledger.js', import.meta.url));
+  const D = 86400000, listed = Date.now() - 2 * D, ticked = Date.now() - 3600000;
+  const google = new DemoLedger({ 'larder.items': [
+    { id: 'coffee', kind: 'stock', name: 'Coffee beans', state: 'low', stateAt: listed },
+    { id: 'cumin', kind: 'jar', type: 'ground', name: 'Cumin, ground', netG: 42.5, fullG: 238.5, bought: '2023-06-01', tagged: '2023-06-02', state: 'out', stateAt: listed },
+    { id: 'rice', kind: 'stock', name: 'Rice', state: 'out', stateAt: listed + 60000 },
+    { id: 'tea', kind: 'stock', name: 'Tea', state: 'low', stateAt: listed }],
+  'larder.queue': [
+    { id: 'qc', item: 'coffee', text: 'Coffee beans', why: 'low', at: listed, synced: true, bought: ticked },
+    { id: 'qj', item: 'cumin', text: 'Cumin, ground', why: 'out', at: listed, synced: true, bought: ticked },
+    { id: 'qr', item: 'rice', text: 'Rice', why: 'out', at: listed - 30 * D, synced: true, bought: ticked },   // last month's trip
+    { id: 'qt', item: 'tea', text: 'Tea', why: 'low', at: listed, synced: true, bought: false }] });
+  let puts = 0;
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    await phone.route('https://script.google.com/**', route => {
+      const b = JSON.parse(route.request().postData() || '{}');
+      if (b.op === 'batch') puts += b.ops.filter(o => o.coll === 'items').length;
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(b)) });
+    });
+    await phone.addInitScript(() => { try { localStorage.getItem('larder.ledger') || localStorage.setItem('larder.ledger',
+      JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); } catch {} });
+    const p = await phone.newPage();
+    await p.goto(base);
+    await p.waitForSelector('.toast.show >> text=Ticked off the shopping list, so restocked: Coffee beans, Cumin, ground.', { timeout: 10000 });
+    await p.waitForFunction(() => /^(Up to date|Saved)$/.test(document.querySelector('#sync').textContent));
+    const it = google.store['larder.items'];
+    assert.deepEqual([it.coffee.state, it.coffee.stateAt], ['ok', ticked]);
+    assert.deepEqual([it.cumin.state, it.cumin.jarAt, it.cumin.newSticker, it.cumin.tagged, it.cumin.tareG], ['ok', ticked, true, undefined, 196], 'the jar, restocked');
+    assert.deepEqual([it.rice.state, it.tea.state], ['out', 'low'], 'an older trip\'s entry, or one not ticked off, restocked it');
+    assert.deepEqual(await p.locator('section.on-list .t').allTextContents(), ['Rice', 'Tea']);
+    assert.equal(puts, 2);
+    await p.goto(base + '#cumin');
+    await p.waitForSelector('.jar >> text=Write its sticker below, then set it on Pinch.');
+    await p.reload();
+    await p.waitForFunction(() => /^(Up to date|Saved)$/.test(document.querySelector('#sync').textContent));
+    await p.waitForTimeout(500);
+    assert.equal(puts, 2, 'opened again, it restocked them again');
+    assert.equal(await p.locator('.toast.show').count(), 0, 'opened again, it said so again');
   } finally { await phone.close(); }
 }
 
