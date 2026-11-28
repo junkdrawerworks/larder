@@ -5,7 +5,7 @@
 **A sticker where each thing lives: tap it when you open the last one and it goes on the shopping list. For spice jars, how much is left and how old the jar is.** Shelf items (filters, batteries, coffee, dog food) get a sticker on the shelf edge. Spice jars get one under the base, where a phone can tap it and a scale can read it. The list goes to Home Assistant's to-do list.
 
 <p align="center">
-  <img src="docs/phone-home.png" width="250" alt="Do I have it? A search over every shelf and jar, with how much is left.">
+  <img src="docs/phone-home.png" width="250" alt="What's on the list at the top, then Do I have it? A search over every shelf and jar, with how much is left.">
   <img src="docs/phone-jar.png" width="250" alt="A spice jar: 19% left, three years old and fading.">
 </p>
 
