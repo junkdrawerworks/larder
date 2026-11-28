@@ -4,7 +4,7 @@ import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayTex
 import { Ledger, watchConnectLinks, refusal, refusedLine, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers, haStatus, sinceText } from './stock.js';
+import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, isLow, queueEntry, when, latestWeighs, jarStateIn, rowsFor, newJar, onTheList, pinchLow, leftovers, haStatus, sinceText } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -21,19 +21,16 @@ const queue = () => ledger.docs('queue').sort((a, b) => when(b) - when(a));
 // and a save would replace the item another device has under that name), and asks for the latest first.
 const fresh = then => e => held(e.currentTarget, ledger.catchUp(['items'])).then(then);
 
-// A jar's state right now: the newest weighing of the jar on the shelf now, what's left, and its age.
-function jarState(it) {
-  const w = jarWeigh(it, weighs());
-  return { w, left: w ? left(it, w.gross) : null, age: freshness(it) };
-}
+// A jar's state right now: the newest weighing of the jar on the shelf now, what's left, and its age. The home page
+// works out every row's at once (rowsFor), from one pass over Pinch's log.
+const jarState = it => jarStateIn(it, latestWeighs(weighs()));
 const AGE = { fresh: ['ok', 'fresh'], fading: ['warn', 'fading'], old: ['bad', 'old'] };
 const SINCE = Date.UTC(2020, 0, 1);   // an older stateAt isn't a real time (the sample used to say 1: Dec 31, 1969)
 
-function statusChip(it) {
+function statusChip(it, s) {
   if (it.state === 'out') return h('span', { class: 'chip bad' }, 'out');
   if (it.state === 'low') return h('span', { class: 'chip warn' }, 'low');
   if (it.kind === 'jar') {
-    const s = jarState(it);
     if (overNet(it, s.left)) return h('span', { class: 'chip warn' }, 'check');
     // a low jar says so in words, not only in amber (the two chips look alike to red-green colour blindness)
     if (s.left) return isLow(it, s.left.pct) ? h('span', { class: 'chip warn' }, s.left.pct + '% · low') : h('span', { class: 'chip ok' }, s.left.pct + '%');
@@ -50,7 +47,7 @@ const shown = () => filter.trim() ? items().filter(it => matches(it, filter)) : 
 // Assistant pulls every five minutes) a notice above the card says Home Assistant has stopped picking it up.
 const waitingLine = since => { const t = sinceText(since); return t ? `(waiting for Home Assistant since ${t})` : '(waiting for Home Assistant)'; };
 function renderHome() {
-  const list = shown();
+  const list = shown(), rows = new Map(rowsFor(items(), weighs()).map(r => [r.item.id, r]));   // typing in the search reuses these
   const ha = haStatus(queue(), Date.now(), ledger.waiting('queue'));
   const waitedSince = id => { const w = ha.waiting.filter(x => x.item === id).map(when); return w.length ? Math.min(...w) : null; };
   const listed = items().filter(it => it.state === 'low' || it.state === 'out'), wait = ledger.notReady('items');
@@ -66,12 +63,12 @@ function renderHome() {
     showTab();
   }
   const row = it => {
-    const s = it.kind === 'jar' ? jarState(it) : null;
+    const s = it.kind === 'jar' ? rows.get(it.id) : null;
     const sub = [it.place, s?.age ? (daysSince(it.bought) < 1 ? 'bought today' : ageText(it.bought) + ' old') : null].filter(Boolean).join(' · ');
     return h('li', {}, h('a', { class: 'row', href: '#' + it.id },
       h('span', { class: 'main' }, h('span', { class: 't' }, it.name), sub ? h('span', { class: 's' }, sub) : null),
       s?.age && s.age.state !== 'fresh' ? h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]) : null,
-      statusChip(it)));
+      statusChip(it, s)));
   };
   mount(listEl, list.length ? list.map(row) : empty());
   showTab();
@@ -370,10 +367,11 @@ render();
 // And an entry left waiting from before the item's last restock (the phone that restocked it was closed before its
 // take-back went) is taken back, before Home Assistant's next pull adds it.
 function reconcile() {
+  const list = queue();   // once: each item's entries are its own, so taking one item's back doesn't change another's
   for (const it of items()) {
-    const q = pinchLow(it, queue());
+    const q = pinchLow(it, list);
     if (q) ledger.put('items', { ...it, state: 'low', stateAt: when(q) });
-    else for (const old of leftovers(it, queue())) ledger.del('queue', old.id);
+    else for (const old of leftovers(it, list)) ledger.del('queue', old.id);
   }
 }
 ledger.keepUp(['items', 'weighs', 'queue'], () => { reconcile(); render(); });
