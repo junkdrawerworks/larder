@@ -13,7 +13,7 @@
 
 - **One tap, one entry.** Opening the last one puts it on the list once; it won't go on again until you mark it restocked. What's on the list is at the top of the home page, each saying whether Home Assistant has it yet.
 - **Home Assistant.** `ha/larder.yaml` asks the ledger for new entries every five minutes, marks them added there first (each only if Larder hasn't taken it back since, so a restock a moment earlier isn't added), then adds each to the to-do list unless it's already on it.
-- **Spices.** Each jar knows its label's net weight and when it was bought. Its newest weighing gives what's left; its age against McCormick's guide (ground 2-4 years, whole 3-4, herbs and blends 1-3) gives fresh, fading or old.
+- **Spices.** Each jar knows its label's net weight and when it was bought. Its newest weighing gives what's left; its age against McCormick's guide (ground 2-4 years, whole 3-4, herbs and blends 1-3) gives fresh, fading or old. Bought a new jar asks whether it's the same jar refilled or a new one from the store, which needs a sticker of its own under it.
 - **Pinch.** The spice scale that reads the jar's sticker and weighs it. Its readings arrive in the ledger; Larder does the arithmetic.
 - **Switchboard.** Records live in your Switchboard ledger (a Google Sheet you own), so they follow you between the phone and the laptop. Connect from [tag.junkdrawer.works](https://tag.junkdrawer.works/).
 

@@ -114,6 +114,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.waitForSelector('.notice.warn >> text=Running low.');
   assert.match(await page.locator('.jar .big').innerText(), /^14%/);
   await page.click('text=Bought a new jar');
+  await page.click('dialog[open] >> text=Refilled the same jar');
   await page.waitForSelector('.notice.ok >> text=Restocked. Taken off the list before Home Assistant got it.');
   await page.waitForSelector('text=Empty: put it on the list');
   let jar = await page.locator('.jar').innerText();
@@ -271,6 +272,55 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await lateAnswers({ ctx, base, assert });
   await haChecks({ ctx, base, assert });
   await onListChecks({ ctx, base, assert });
+  await newJarChecks({ ctx, base, assert });
+}
+
+// Bought a new jar asks which: the same jar refilled keeps its sticker; a new one from the store doesn't have one (the
+// old jar's went out with the old jar), so the page goes to the sticker panel, which says to stick and write a new one,
+// and Write sticker is the button to press until it's written. The question never says to set the jar on Pinch.
+async function newJarChecks({ ctx, base, assert }) {
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const page = await phone.newPage();
+    await page.addInitScript(fakeNfc);
+    await page.goto(base + '?demo#cinnamon-sticks');
+    await page.waitForSelector('.tape >> text=Cinnamon sticks');
+    await page.evaluate(() => { const { ledger, render } = window.__larder; ledger.put('items', { ...ledger.doc('items', 'cinnamon-sticks'), tagged: '2026-11-01' }); render(); });
+    const doc = () => page.evaluate(() => window.__larder.ledger.doc('items', 'cinnamon-sticks'));
+    const line = 'Stick a new sticker under the new jar and write it here. The old jar\'s sticker can go out with the jar.';
+    // refilled: as before, the sticker stays
+    await page.click('text=Bought a new jar');
+    const q = page.getByRole('dialog', { name: 'A new jar?' });
+    await q.waitFor({ timeout: 3000 });
+    assert.deepEqual(await q.locator('.sheet-bar button').allTextContents(), ['Refilled the same jar', 'Cancel', 'A new jar from the store']);
+    assert.doesNotMatch(await q.locator('form > p').textContent(), /Pinch/, 'the question says to set a jar on Pinch that has no sticker yet');
+    await q.locator('text=Refilled the same jar').click();
+    await page.waitForSelector('.jar >> text=Bought today');
+    assert.deepEqual([(await doc()).tagged, (await doc()).newSticker], ['2026-11-01', undefined]);
+    assert.equal(await page.locator('.nfc .state').textContent(), 'Written Nov 1, 2026.');
+    assert.match(await page.locator('.jar').innerText(), /Not weighed since it was bought\. Set it on Pinch\./);
+    // from the store: no sticker under it yet
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.click('text=Bought a new jar');
+    await q.waitFor();
+    await q.locator('button[type=submit]').click();
+    const said = page.locator('.nfc .msg', { hasText: line });
+    await said.waitFor({ timeout: 3000 });
+    await page.waitForTimeout(300);
+    const box = await said.boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= 844, `the sticker panel's line is ${Math.round(box.y)} px down, out of view`);
+    assert.equal(await page.locator('.nfc .state').count(), 0, 'the old jar\'s sticker still counts as written');
+    assert.equal(await page.locator('.nfc button', { hasText: 'Write sticker' }).getAttribute('class'), 'btn');
+    assert.match(await page.locator('.jar').innerText(), /Not weighed since it was bought\. Write its sticker below, then set it on Pinch\./);
+    assert.deepEqual([(await doc()).tagged, (await doc()).newSticker], [undefined, true]);
+    // written: the panel is as for any jar again
+    await page.click('text=Write sticker');
+    await page.waitForFunction(() => window.__nfc.writes.at(-1) === 'https://tag.junkdrawer.works/p/cinnamon-sticks');
+    await page.waitForFunction(() => /^Written /.test(document.querySelector('.nfc .state')?.textContent || ''));
+    assert.equal(await page.locator('.nfc .msg', { hasText: line }).count(), 0, 'the line stayed after the sticker was written');
+    assert.equal((await doc()).newSticker, undefined);
+    assert.match(await page.locator('.jar').innerText(), /Not weighed since it was bought\. Set it on Pinch\./);
+  } finally { await phone.close(); }
 }
 
 // What's on the shopping list is at the top of the home page, above the search, however many items there are: each

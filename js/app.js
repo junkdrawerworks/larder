@@ -142,7 +142,9 @@ let heard = [], heardUntil = 0;
 function answered(it, kind) {
   const r = route(), mine = restocked[it.id];
   if (mine && r.view === 'item' && r.id === it.id) {    // after the moment the buttons are inert, so a longer line moves nothing then
-    mine.said = kind ? SAID[kind] : ''; setTimeout(render, Math.max(0, settleUntil - Date.now())); return;
+    mine.said = kind ? SAID[kind] : ''; setTimeout(render, Math.max(0, settleUntil - Date.now()));
+    if (mine.away && kind) toast(SAID[kind]);            // the page went down to the sticker panel, away from the notice
+    return;
   }
   if (!kind) return;
   if (Date.now() > heardUntil) heard = [];
@@ -155,23 +157,26 @@ function answered(it, kind) {
   heardUntil = Date.now() + toastMs(text);
 }
 
-// Restocked, or a new jar: off the list. The entries this copy has waiting for Home Assistant are taken back at once,
+// Restocked, or a new jar: off the list. A new jar from the store (store: true) has no sticker yet: the old jar's
+// went out with the old jar. It's saved as not written (newSticker), and the page goes down to the sticker panel. The entries this copy has waiting for Home Assistant are taken back at once,
 // in the same save as the item, and sent straight away, so a tab closed a moment later has still sent them (Home
 // Assistant skips deleted entries; taking back one it had already added does no harm). Whether it had is only known
 // from the sheet, asked in the same moment, before the take-back reaches it, so that's said once the sheet answers.
-function restock(it) {
+function restock(it, { store = false } = {}) {
   it = item(it.id) || it;
   const was = onTheList(it, queue()), now = Date.now();
-  const doc = it.kind === 'jar' ? newJar(it, now) : { ...it, state: 'ok', stateAt: now };
+  let doc = it.kind === 'jar' ? newJar(it, now) : { ...it, state: 'ok', stateAt: now };
+  if (store) { const { tagged, ...rest } = doc; doc = { ...rest, newSticker: true }; }
   ledger.put('items', doc);
   for (const q of was.unsent) ledger.del('queue', q.id);
   const asked = onSheet(it.id);
   ledger.flush();
-  restocked[it.id] = { at: now, stateAt: doc.stateAt, h: $('#app .notice.warn')?.offsetHeight || 0, said: null };
+  restocked[it.id] = { at: now, stateAt: doc.stateAt, h: $('#app .notice.warn')?.offsetHeight || 0, said: null, away: store };
   $('#toast.show')?.classList.remove('show');   // the notice says it now: a toast from a press a moment ago ("On the list…") goes
   settle();
   buzz(60);
   render();
+  if (store) $('#app .nfc')?.scrollIntoView({ block: 'center' });
   return offTheList(it, doc, was, asked);
 }
 async function offTheList(it, doc, was, asked) {
@@ -216,7 +221,8 @@ function renderItem(it) {
       : s.left ? [h('div', { class: 'big' }, h('b', {}, s.left.pct + '%'), h('span', {}, ` left · ${s.left.g} g of ${it.netG} g`)),
         h('div', { class: 'meter ' + (isLow(it, s.left.pct) ? 'warn' : '') }, h('i', { style: `width:${s.left.pct}%` })),
         h('p', { class: 'muted' }, `Weighed on Pinch ${stampText(when(s.w))}.`)]
-        : h('p', { class: 'muted' }, s.w ? `Pinch weighed it at ${s.w.gross} g, but the empty jar's weight isn't known yet.` : 'Not weighed since it was bought. Set it on Pinch.'),
+        : h('p', { class: 'muted' }, s.w ? `Pinch weighed it at ${s.w.gross} g, but the empty jar's weight isn't known yet.`
+          : 'Not weighed since it was bought. ' + (it.newSticker ? 'Write its sticker below, then set it on Pinch.' : 'Set it on Pinch.')),
       s.age ? h('p', {}, h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]), daysSince(it.bought) < 1 ? ' Bought today' : ` Bought ${dayText(it.bought)} · ${ageText(it.bought)} old`) : h('p', { class: 'muted' }, 'No purchase date.'),
       !t && s.w && it.netG ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => { ledger.put('items', { ...it, fullG: s.w.gross }); toast('Full weight set.'); render(); } }, `It was full: use ${s.w.gross} g`)) : null,
       h('dl', { class: 'facts' },
@@ -224,24 +230,27 @@ function renderItem(it) {
         t ? [h('dt', {}, 'Empty jar'), h('dd', {}, t + ' g')] : null,
         h('dt', {}, 'Goes on the list at'), h('dd', {}, (it.lowPct || 20) + '%'))) : null,
     h('div', { class: 'btns stack' + calm },
-      onList ? h('button', { type: 'button', class: 'btn big', onclick: () => restock(it) }, jar ? 'Bought a new jar' : 'Restocked')
+      onList ? h('button', { type: 'button', class: 'btn big', onclick: () => jar ? boughtJar(it, t) : restock(it) }, jar ? 'Bought a new jar' : 'Restocked')
         : [h('button', { type: 'button', class: 'btn big', onclick: () => mark(it, 'out', 'out') }, jar ? 'Empty: put it on the list' : 'Opened the last one'),
            h('button', { type: 'button', class: 'btn ghost wide', onclick: () => mark(it, 'low', 'low') }, 'Running low')]),
     jar && !onList ? h('div', { class: 'btns' + calm }, h('button', { type: 'button', class: 'btn ghost', onclick: () => boughtJar(it, t) }, 'Bought a new jar')) : null,
     it.buy ? h('p', { class: 'muted' }, 'On the list as: ', h('b', {}, it.buy)) : null,
     it.note ? h('p', {}, it.note) : null,
     h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => editItem(it) }, 'Edit')),
-    nfcPanel(tagUrl('p', it.id), { note: jar ? 'Under the jar, in the middle of the base, so Pinch can read it too.' : 'On the shelf edge where the thing lives.',
-      sample: !!ledger.demo, tagged: it.tagged, onWritten: () => { ledger.put('items', { ...(item(it.id) || it), tagged: today() }); render(); } }),
+    nfcPanel(tagUrl('p', it.id), { note: !jar ? 'On the shelf edge where the thing lives.' : it.newSticker
+      ? 'Stick a new sticker under the new jar and write it here. The old jar\'s sticker can go out with the jar.' : 'Under the jar, in the middle of the base, so Pinch can read it too.',
+      sample: !!ledger.demo, tagged: it.tagged, onWritten: () => { const { newSticker, ...now } = item(it.id) || it; ledger.put('items', { ...now, tagged: today() }); render(); } }),
   ];
 }
 
-// A new jar before the old one went on the list: the same as on the list, once it's confirmed.
+// Bought a new jar, on the list or before it went on: the same jar refilled, its sticker still under it, or a new one
+// from the store, which needs a sticker of its own before Pinch can tell which jar it is.
 async function boughtJar(it, t) {
-  if (!await confirmSheet('A new jar?', 'Sets the bought date to today and starts its weighings again. ' + (t
-    ? `The empty jar stays at ${t} g (change it in Edit if the new jar is a different one).`
-    : 'Set the new jar on Pinch before you use any, so it learns the full weight.'), 'New jar')) return;
-  restock(it);
+  const v = await sheet({ title: 'A new jar?', body: h('p', {}, 'Sets the bought date to today and starts its weighings again. ' + (t
+    ? `The empty jar stays at ${t} g (change it in Edit if the new jar is a different one). ` : '') + 'A jar from the store needs a new sticker under it.'),
+    ok: 'A new jar from the store', other: 'Refilled the same jar' });
+  if (!v) return;
+  restock(it, { store: !v.__other });
 }
 
 async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
