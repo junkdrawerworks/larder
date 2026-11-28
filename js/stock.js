@@ -190,6 +190,10 @@ export function onTheList(item, queue) {
   return { unsent: mine.filter(q => !q.synced), added: mine.filter(q => q.synced && when(q) >= (item.stateAt || 0)) };
 }
 
+// Names in a sentence: "Rice", "Coffee beans and Cumin, ground", "Coffee beans; Cumin, ground; and Rice". Semicolons
+// between three or more, since a name can hold a comma of its own.
+export const nameList = names => names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join('; ')}; and ${names.at(-1)}`;
+
 // ---- is Home Assistant picking up the list?
 // It pulls the list every five minutes and marks each entry it takes (synced), which stamps the entry's _updated: the
 // newest of those is when it last picked something up. An entry that has waited half an hour since it reached the

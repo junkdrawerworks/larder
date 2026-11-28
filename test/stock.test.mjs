@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, worthReplacing, listedFor, haStatus, sinceText, rowsFor } from '../js/stock.js';
+import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, worthReplacing, listedFor, haStatus, sinceText, rowsFor, nameList } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -266,6 +266,12 @@ test('ticked off Home Assistant\'s list: the entry marked bought restocks its it
   const back = boughtDoc(low, pinch);
   assert.equal(back.stateAt, ticked + 2501);
   assert.equal(pinchLow(back, [pinch]), null, 'the Pinch entry that restocked the jar marked it low again');
+});
+
+test('names in a sentence read right when a name holds a comma', () => {
+  assert.equal(nameList(['Rice']), 'Rice');
+  assert.equal(nameList(['Coffee beans', 'Cumin, ground']), 'Coffee beans and Cumin, ground');
+  assert.equal(nameList(['Coffee beans', 'Cumin, ground', 'Rice']), 'Coffee beans; Cumin, ground; and Rice');
 });
 
 test('worth replacing: the fading and old jars not on the list already, oldest first, with their ages', () => {

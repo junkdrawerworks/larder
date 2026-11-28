@@ -4,7 +4,7 @@ import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayTex
 import { Ledger, watchConnectLinks, refusal, refusedLine, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, isLow, queueEntry, when, latestWeighs, jarStateIn, rowsFor, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, worthReplacing, listedFor, haStatus, sinceText } from './stock.js';
+import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, isLow, queueEntry, when, latestWeighs, jarStateIn, rowsFor, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, worthReplacing, listedFor, haStatus, sinceText, nameList } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -155,7 +155,7 @@ function answered(it, kind) {
   heard = [...heard.filter(x => x.name !== it.name), { name: it.name, kind }];
   const text = Object.entries(LATE).map(([k, [one, many]]) => {
     const names = heard.filter(x => x.kind === k).map(x => x.name);
-    return !names.length ? '' : names.length === 1 ? `${names[0]}: ${one}` : many + names.join(', ') + '.';
+    return !names.length ? '' : names.length === 1 ? `${names[0]}: ${one}` : many + nameList(names) + '.';
   }).filter(Boolean).join(' ');
   toast(text);
   heardUntil = Date.now() + toastMs(text);
@@ -404,7 +404,7 @@ function reconcile() {
     else for (const old of leftovers(it, list)) ledger.del('queue', old.id);
   }
   for (const q of list) if (!q.synced && ledger.gone('items', q.item)) ledger.del('queue', q.id);
-  if (back.length) toast(`Ticked off the shopping list, so restocked: ${back.join(', ')}.`);
+  if (back.length) toast(`Ticked off the shopping list, so restocked: ${nameList(back)}.`);
 }
 ledger.keepUp(['items', 'weighs', 'queue'], () => { reconcile(); render(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

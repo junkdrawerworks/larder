@@ -545,7 +545,7 @@ async function boughtChecks({ ctx, base, assert }) {
       JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); } catch {} });
     const p = await phone.newPage();
     await p.goto(base);
-    await p.waitForSelector('.toast.show >> text=Ticked off the shopping list, so restocked: Coffee beans, Cumin, ground.', { timeout: 10000 });
+    await p.waitForSelector('.toast.show >> text=Ticked off the shopping list, so restocked: Coffee beans and Cumin, ground.', { timeout: 10000 });
     await p.waitForFunction(() => /^(Up to date|Saved)$/.test(document.querySelector('#sync').textContent));
     const it = google.store['larder.items'];
     assert.deepEqual([it.coffee.state, it.coffee.stateAt], ['ok', ticked]);
@@ -597,7 +597,7 @@ async function lateAnswers({ ctx, base, assert }) {
     await p.evaluate(() => { location.hash = '#flour'; });
     await p.click('text=Restocked');
     await p.evaluate(() => { location.hash = '#rice'; });
-    await p.waitForSelector(".toast.show >> text=Tick these off Home Assistant's list: Olive oil, Flour.", { timeout: 10000 });
+    await p.waitForSelector(".toast.show >> text=Tick these off Home Assistant's list: Olive oil and Flour.", { timeout: 10000 });
     assert.doesNotMatch(await p.locator('#toast').textContent(), /Rice/, "another item's answer shown on rice's page");
     assert.equal(await p.locator('.notice.ok').count(), 0);
     // rice's own: taken back before Home Assistant had it, said on its page
