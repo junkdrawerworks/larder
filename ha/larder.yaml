@@ -1,9 +1,12 @@
-# Larder → Home Assistant's shopping list. Copy this file to /config/packages/larder.yaml and add two lines to
-# /config/secrets.yaml:
+# Larder → Home Assistant's shopping list. In the File editor, make /homeassistant/packages/larder.yaml (Home Assistant
+# itself calls that folder /config/packages) and paste this file into it, then add two lines to
+# /homeassistant/secrets.yaml:
 #   larder_ledger_url: https://script.google.com/macros/s/…/exec
 #   larder_ledger_key: <the key from the ledger sheet's About tab>
-# Every five minutes Home Assistant asks the ledger for list entries it hasn't added yet, adds each to the
-# to-do list below, then marks them added. Change todo_list (under variables) if your list isn't todo.shopping_list.
+# Every five minutes Home Assistant asks the ledger for list entries it hasn't added yet and marks them as added there
+# first, each only if Larder hasn't taken it back or changed it since (so a Restocked a moment earlier isn't added).
+# Then it adds each one it marked to the to-do list below, unless the list already has it. Change todo_list (under
+# variables) if your list isn't todo.shopping_list.
 
 rest_command:
   larder_ledger:
@@ -21,7 +24,15 @@ script:
       key: !secret larder_ledger_key
       todo_list: todo.shopping_list
     sequence:
+      # what's on the list now, read once: nothing already on it is added again
+      - action: todo.get_items
+        target:
+          entity_id: "{{ todo_list }}"
+        data:
+          status: needs_action
+        response_variable: onlist
       - action: rest_command.larder_ledger
+        continue_on_error: true
         data:
           body: >-
             {{ {'op': 'list', 'app': 'larder', 'coll': 'queue', 'since': 0, 'match': {'synced': false}, 'key': key} | to_json }}
@@ -29,33 +40,75 @@ script:
       - variables:
           fresh: >-
             {{ (pulled.content.docs | default([]) | rejectattr('_deleted', 'defined') | list)
-               if pulled.status == 200 and pulled.content is mapping and pulled.content.ok else [] }}
+               if pulled is defined and pulled.status == 200 and pulled.content is mapping and pulled.content.ok else [] }}
       - condition: template
         value_template: "{{ fresh | count > 0 }}"
-      - repeat:
-          for_each: "{{ fresh }}"
-          sequence:
-            - action: todo.add_item
-              target:
-                entity_id: "{{ todo_list }}"
-              data:
-                item: "{{ repeat.item.text }}"
-      - action: rest_command.larder_ledger
-        data:
-          body: >-
-            {% set ns = namespace(ops=[]) %}
-            {% for d in fresh %}
-              {% set doc = dict(d, synced=true) %}
-              {% set ns.ops = ns.ops + [{'op': 'put', 'app': 'larder', 'coll': 'queue', 'id': d.id, 'doc': doc}] %}
-            {% endfor %}
+      # Marked added in the ledger before anything is added here. ifUpdated: only if the entry is still the version just
+      # read (a ledger script before 1.1 ignores it and marks them all). An entry Larder took back or changed in the
+      # meantime comes back skipped, and isn't added.
+      - variables:
+          claim: >-
+            {%- set ns = namespace(ops=[]) -%}
+            {%- for d in fresh -%}
+              {%- set ns.ops = ns.ops + [{'op': 'put', 'app': 'larder', 'coll': 'queue', 'id': d.id, 'doc': dict(d, synced=true), 'ifUpdated': d._updated}] -%}
+            {%- endfor -%}
             {{ {'op': 'batch', 'key': key, 'ops': ns.ops} | to_json }}
-        response_variable: acked
-      - if: "{{ not (acked.status == 200 and acked.content is mapping and acked.content.ok) }}"
+      - action: rest_command.larder_ledger
+        continue_on_error: true
+        data:
+          body: "{{ claim }}"
+        response_variable: claimed
+      - if: "{{ claimed is defined and claimed.status == 200 and claimed.content is mapping and claimed.content.ok }}"
         then:
-          - action: persistent_notification.create
+          - variables:
+              results: "{{ claimed.content.results | default([]) }}"
+          - &add
+            variables:
+              # the text of each entry marked here (not skipped), once each, and not already on the list
+              texts: >-
+                {%- set ns = namespace(skip=[], seen=[], out=[]) -%}
+                {%- for r in results if r.skipped is defined and r.skipped -%}{%- set ns.skip = ns.skip + [r.id] -%}{%- endfor -%}
+                {%- for i in (onlist[todo_list]['items'] if onlist is mapping and todo_list in onlist else []) -%}
+                  {%- set ns.seen = ns.seen + [i.summary | default('') | string | trim | lower] -%}
+                {%- endfor -%}
+                {%- for d in fresh -%}
+                  {%- set t = d.text | default('') | string | trim -%}
+                  {%- if t and d.id not in ns.skip and (t | lower) not in ns.seen -%}
+                    {%- set ns.out = ns.out + [t] -%}{%- set ns.seen = ns.seen + [t | lower] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.out | to_json }}
+          - &each
+            repeat:
+              for_each: "{{ texts }}"
+              sequence:
+                - action: todo.add_item
+                  target:
+                    entity_id: "{{ todo_list }}"
+                  data:
+                    item: "{{ repeat.item }}"
+        else:
+          # no answer: asked once more. The same mark again counts as made, so one that reached the ledger with its
+          # answer lost on the way still gets added, once.
+          - action: rest_command.larder_ledger
+            continue_on_error: true
             data:
-              title: Larder
-              message: "Added {{ fresh | count }} item(s) to the list but couldn't mark them added in the ledger; they may be added twice."
+              body: "{{ claim }}"
+            response_variable: again
+          - if: "{{ again is defined and again.status == 200 and again.content is mapping and again.content.ok }}"
+            then:
+              - variables:
+                  results: "{{ again.content.results | default([]) }}"
+              - *add
+              - *each
+            else:
+              - action: persistent_notification.create
+                data:
+                  notification_id: larder_ledger
+                  title: Larder
+                  message: >-
+                    Couldn't reach the ledger, so these weren't added to the shopping list: {{ fresh | map(attribute='text') | join(', ') }}.
+                    It tries again in five minutes; add any that still aren't there by then.
 
 automation:
   - id: larder_sync_every_5_min
