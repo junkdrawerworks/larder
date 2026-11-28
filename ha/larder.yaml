@@ -42,6 +42,16 @@ script:
         data:
           status: completed
         response_variable: ticked
+      # The words of every ticked-off item on the list, as many times as they're there: the list keeps them until Clear
+      # completed and gives no time each was ticked, so an entry counts its own when it's added (ticked, below) and is
+      # marked bought only once there are more
+      - variables:
+          ticks: >-
+            {%- set ns = namespace(out=[]) -%}
+            {%- for i in (ticked[todo_list]['items'] if ticked is defined and ticked is mapping and todo_list in ticked else []) -%}
+              {%- set ns.out = ns.out + [i.summary | default('') | string | trim | lower] -%}
+            {%- endfor -%}
+            {{ ns.out | to_json }}
       - variables:
           done: >-
             {%- set ns = namespace(on=[], out=[]) -%}
@@ -53,8 +63,9 @@ script:
               {%- if t and t not in ns.on and t not in ns.out -%}{%- set ns.out = ns.out + [t] -%}{%- endif -%}
             {%- endfor -%}
             {{ ns.out | to_json }}
-      # The entries this file added to the list (bought false) with those words are marked bought in the ledger, each
-      # only if Larder hasn't changed it since; Larder then marks the item restocked. One with no answer goes next pull.
+      # The entries this file added to the list (bought false) with those words, and more of them ticked off now than
+      # when it was added, are marked bought in the ledger, each only if Larder hasn't changed it since; Larder then
+      # marks the item restocked. One with no answer goes next pull.
       - if: "{{ done | count > 0 }}"
         then:
           - action: rest_command.larder_ledger
@@ -67,7 +78,8 @@ script:
               bought: >-
                 {%- set ns = namespace(out=[]) -%}
                 {%- for d in (added.content.docs | default([]) if added is defined and added.status == 200 and added.content is mapping and added.content.ok else []) -%}
-                  {%- if d._deleted is not defined and (d.text | default('') | string | trim | lower) in done -%}{%- set ns.out = ns.out + [d] -%}{%- endif -%}
+                  {%- set w = d.text | default('') | string | trim | lower -%}
+                  {%- if d._deleted is not defined and w in done and (ticks | select('eq', w) | list | count) > (d.ticked | default(0) | int) -%}{%- set ns.out = ns.out + [d] -%}{%- endif -%}
                 {%- endfor -%}
                 {{ ns.out[:25] }}
           - if: "{{ bought | count > 0 }}"
@@ -96,12 +108,13 @@ script:
         value_template: "{{ fresh | count > 0 }}"
       # Marked added in the ledger before anything is added here. ifUpdated: only if the entry is still the version just
       # read (a ledger script before 1.1 ignores it and marks them all). An entry Larder took back or changed in the
-      # meantime comes back skipped, and isn't added. bought: false until it's ticked off the list.
+      # meantime comes back skipped, and isn't added. bought: false until it's ticked off the list; ticked: how many
+      # ticked-off items on the list have its words now (last month's, kept until Clear completed).
       - variables:
           claim: >-
             {%- set ns = namespace(ops=[]) -%}
             {%- for d in fresh -%}
-              {%- set ns.ops = ns.ops + [{'op': 'put', 'app': 'larder', 'coll': 'queue', 'id': d.id, 'doc': dict(d, synced=true, bought=false), 'ifUpdated': d._updated}] -%}
+              {%- set ns.ops = ns.ops + [{'op': 'put', 'app': 'larder', 'coll': 'queue', 'id': d.id, 'doc': dict(d, synced=true, bought=false, ticked=(ticks | select('eq', d.text | default('') | string | trim | lower) | list | count)), 'ifUpdated': d._updated}] -%}
             {%- endfor -%}
             {{ {'op': 'batch', 'key': key, 'ops': ns.ops} | to_json }}
       - action: rest_command.larder_ledger
