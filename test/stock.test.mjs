@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers } from '../js/stock.js';
+import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, haStatus, sinceText } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -158,4 +158,48 @@ test('search finds what you have, however it was typed', () => {
   assert.equal(matches(cumin, 'saffron'), false);
   assert.equal(matches(cumin, 'cumin saffron'), false, 'every word');
   assert.equal(matches(cumin, '   '), true, 'nothing typed');
+});
+
+test('when Home Assistant last picked up the list, and the line once it has stopped', () => {
+  const now = new Date(2026, 10, 27, 18, 5).getTime(), H = 3600e3, D = 24 * H;   // Fri Nov 27, 6:05 pm
+  const sat = new Date(2026, 10, 21, 9, 30).getTime();
+  const synced = (id, picked, at = picked - 60000) => ({ id, item: id, text: id, at, synced: true, _updated: picked });
+  const wait = (id, at, extra = {}) => ({ id, item: id, text: id, at, synced: false, _updated: at + 2000, ...extra });
+  // Home Assistant marked coffee on Saturday, and two entries have waited 6 and 4 days since
+  let s = haStatus([synced('coffee', sat), wait('aa', now - 6 * D), wait('beans', now - 4 * D)], now);
+  assert.deepEqual(s.waiting.map(q => q.id), ['aa', 'beans']);
+  assert.equal(s.last, sat);
+  assert.equal(s.late, true);
+  assert.equal(s.line, "Home Assistant hasn't picked up the list since Nov 21 (6 days). Check it's running and the Larder automation is on.");
+  assert.deepEqual(s.notice, ["Home Assistant hasn't picked up the list since Nov 21 (6 days).", "Check it's running and the Larder automation is on."]);
+  // nothing picked up ever (the guide's first Home Assistant checkpoint)
+  s = haStatus([wait('aa', now - H)], now);
+  assert.equal(s.line, "Home Assistant hasn't picked anything up yet. Check it's running and the Larder automation is on.");
+  // earlier today: the time; yesterday: one day; last year: the year
+  assert.match(haStatus([synced('c', now - 3 * H), wait('aa', now - 2 * H)], now).line, /^Home Assistant hasn't picked up the list since 3:05 pm\. /);
+  assert.match(haStatus([synced('c', now - D), wait('aa', now - 2 * H)], now).line, /since Nov 26 \(1 day\)\. /);
+  assert.match(haStatus([synced('c', new Date(2025, 11, 30).getTime()), wait('aa', now - 2 * H)], now).line, /since Dec 30, 2025 \(332 days\)\. /);
+  // not late: within half an hour of reaching the ledger (Home Assistant pulls every five minutes)
+  assert.equal(haStatus([synced('c', sat), wait('aa', now - 29 * 60000)], now).late, false);
+  assert.equal(haStatus([synced('c', sat), wait('aa', now - 31 * 60000)], now).late, true);
+  // an entry that only reached the ledger now (made offline a day ago, its _updated just now): not late yet
+  assert.equal(haStatus([synced('c', sat), wait('aa', now - D, { _updated: now - 60000 })], now).late, false);
+  // still on this phone (in its outbox): not Home Assistant's to pick up
+  assert.equal(haStatus([synced('c', sat), wait('aa', now - D)], now, ['aa']).late, false);
+  // Home Assistant picked something up ten minutes ago: it's running
+  assert.equal(haStatus([synced('c', now - 10 * 60000), wait('aa', now - D)], now).late, false);
+  // deleted entries and synced ones don't wait; nothing waiting, nothing late
+  assert.deepEqual(haStatus([wait('aa', now - D, { _deleted: true }), synced('c', sat)], now), { waiting: [], last: sat, late: false, line: '', notice: null });
+  // the sample's ledger counts instead of keeping time: an entry's own time stands in
+  assert.equal(haStatus([{ id: 'q1', item: 'f', at: sat, synced: true, _updated: 1001 }, wait('aa', now - D, { _updated: 1002 })], now).line.includes('since Nov 21 (6 days)'), true);
+});
+
+test('since when, in a few words: the time today, the day this week, the date before that', () => {
+  const now = new Date(2026, 10, 27, 18, 5);                                     // Fri Nov 27
+  assert.equal(sinceText(new Date(2026, 10, 27, 9, 4).getTime(), now), '9:04 am');
+  assert.equal(sinceText(new Date(2026, 10, 27, 0, 0).getTime(), now), '12:00 am');
+  assert.equal(sinceText(new Date(2026, 10, 21, 23, 0).getTime(), now), 'Sat');
+  assert.equal(sinceText(new Date(2026, 10, 20, 23, 0).getTime(), now), 'Nov 20');
+  assert.equal(sinceText(new Date(2025, 10, 30).getTime(), now), 'Nov 30, 2025');
+  assert.equal(sinceText(1003, now), '', 'not a real time');
 });

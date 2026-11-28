@@ -269,6 +269,55 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
     items: Array.from({ length: 50 }, (_, i) => ({ id: `thing-${i + 1}`, kind: 'stock', name: `Thing ${String(i + 1).padStart(2, '0')}`, place: 'Pantry', state: 'ok', stateAt: 1e12 })) } });
   await restockLeave({ ctx, base, assert });
   await lateAnswers({ ctx, base, assert });
+  await haChecks({ ctx, base, assert });
+}
+
+// Home Assistant stopped six days ago: each line waiting for it says since when, a notice above the card says it hasn't
+// picked up the list since then, and a waiting item's page says it's waiting, not on the list. Once Home Assistant
+// picks them up, the notice goes and the lines say nothing more.
+async function haChecks({ ctx, base, assert }) {
+  const { haStatus, sinceText } = await import(new URL('../js/stock.js', import.meta.url));
+  const D = 86400000, now = Date.now();
+  const items = [{ id: 'aa', kind: 'stock', name: 'AA batteries', state: 'out', stateAt: now - 6 * D },
+    { id: 'coffee', kind: 'stock', name: 'Coffee beans', buy: 'Coffee beans, 2 lb bag', state: 'low', stateAt: now - 4 * D },
+    { id: 'filters', kind: 'stock', name: 'Furnace filters', state: 'low', stateAt: now - 7 * D }].map(d => ({ ...d, _updated: d.stateAt }));
+  let queue = [{ id: 'q1', item: 'filters', text: 'Furnace filters', why: 'low', at: now - 7 * D, synced: true, _updated: now - 6 * D },
+    { id: 'q2', item: 'aa', text: 'AA batteries', why: 'out', at: now - 6 * D, synced: false, _updated: now - 6 * D + 2000 },
+    { id: 'q3', item: 'coffee', text: 'Coffee beans, 2 lb bag', why: 'low', at: now - 4 * D, synced: false, _updated: now - 4 * D + 2000 }];
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    await phone.route('https://script.google.com/**', async route => {
+      const b = JSON.parse(route.request().postData() || '{}');
+      const docs = { items, queue, weighs: [] }[b.coll] || [];
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(b.op === 'list' ? { ok: true, time: Date.now(), docs } : { ok: true, results: [] }) });
+    });
+    await phone.addInitScript(() => { try { localStorage.getItem('larder.ledger') || localStorage.setItem('larder.ledger',
+      JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); } catch {} });
+    const p = await phone.newPage();
+    await p.goto(base + '#');
+    await p.waitForSelector('.ha-late');
+    const want = haStatus(queue, Date.now());
+    assert.equal(await p.locator('.ha-late').innerText(), want.line);
+    assert.match(want.line, /^Home Assistant hasn't picked up the list since [A-Z][a-z]{2} \d{1,2}(, \d{4})? \(6 days\)\. Check it's running and the Larder automation is on\.$/);
+    assert.deepEqual(await p.locator('section.card ul.plain li').allInnerTexts(), [
+      `AA batteries (waiting for Home Assistant since ${sinceText(now - 6 * D)})`, `Coffee beans, 2 lb bag (waiting for Home Assistant since ${sinceText(now - 4 * D)})`, 'Furnace filters']);
+    const [notice, card] = [await p.locator('.ha-late').boundingBox(), await p.locator('section.card').boundingBox()];
+    assert.ok(notice.y + notice.height <= card.y, 'the notice isn\'t above the On the list card');
+    // a waiting item's page: waiting for Home Assistant since when; one it has picked up: on the list since when
+    await p.goto(base + '#coffee');
+    await p.waitForSelector('.notice.warn');
+    assert.equal(await p.locator('.notice.warn').innerText(), `Running low. Waiting for Home Assistant since ${sinceText(now - 4 * D)}.`);
+    await p.goto(base + '#filters');
+    await p.waitForSelector('.notice.warn >> text=On the shopping list since');
+    // Home Assistant is back and picks both up: the notice goes, and the lines say no more
+    queue = queue.map(q => ({ ...q, synced: true, _updated: Date.now() }));
+    await p.goto(base + '#');
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector('section.card') && !/waiting/.test(document.querySelector('section.card').textContent));
+    assert.equal(await p.locator('.ha-late').count(), 0, 'the notice stayed once Home Assistant picked the list up');
+    await p.goto(base + '#coffee');
+    await p.waitForSelector('.notice.warn >> text=On the shopping list since');
+  } finally { await phone.close(); }
 }
 
 // Putting the shopping away with Google taking 3 s to answer: the sheet's answer for a restock shows on that item's

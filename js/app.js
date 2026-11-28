@@ -4,7 +4,7 @@ import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayTex
 import { Ledger, watchConnectLinks, refusal, refusedLine, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers } from './stock.js';
+import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, isLow, queueEntry, when, jarWeigh, newJar, onTheList, pinchLow, leftovers, haStatus, sinceText } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -46,9 +46,13 @@ function statusChip(it) {
 // While something is typed in the search, everything is searched, whichever tab was open: "You don't have it" means
 // nothing anywhere matched. A tab shows its own things and clears the search.
 const shown = () => filter.trim() ? items().filter(it => matches(it, filter)) : items().filter(it => tab === 'all' || (tab === 'jar') === (it.kind === 'jar'));
+// On the list: each line waiting for Home Assistant says since when, and once it has waited half an hour (Home
+// Assistant pulls every five minutes) a notice above the card says Home Assistant has stopped picking it up.
+const waitingLine = since => { const t = sinceText(since); return t ? `(waiting for Home Assistant since ${t})` : '(waiting for Home Assistant)'; };
 function renderHome() {
   const list = shown();
-  const waiting = queue().filter(x => !x.synced);
+  const ha = haStatus(queue(), Date.now(), ledger.waiting('queue'));
+  const waitedSince = id => { const w = ha.waiting.filter(x => x.item === id).map(when); return w.length ? Math.min(...w) : null; };
   const listed = items().filter(it => it.state === 'low' || it.state === 'out'), wait = ledger.notReady('items');
   const search = h('input', { class: 'search', type: 'search', placeholder: 'Do I have…', value: filter, 'aria-label': 'Search', oninput: e => { filter = e.target.value; renderList(); } });
   const listEl = h('ul', { class: 'list' });
@@ -75,8 +79,10 @@ function renderHome() {
     search,
     tabs,
     listEl,
+    ha.late ? h('div', { class: 'notice warn ha-late' }, h('p', {}, h('b', {}, ha.notice[0]), ' ', ha.notice[1])) : null,
     listed.length ? h('section', { class: 'card' }, h('h2', {}, 'On the list'),
-      h('ul', { class: 'plain' }, listed.map(it => h('li', {}, h('a', { href: '#' + it.id }, it.buy || it.name), ' ', waiting.some(x => x.item === it.id) ? h('small', {}, '(waiting for Home Assistant)') : null)))) : null,
+      h('ul', { class: 'plain' }, listed.map(it => { const since = waitedSince(it.id);
+        return h('li', {}, h('a', { href: '#' + it.id }, it.buy || it.name), ' ', since != null ? h('small', {}, waitingLine(since)) : null); }))) : null,
     wait && list.length ? h('p', { class: 'empty' }, wait) : null,
     h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', disabled: !!wait, onclick: fresh(() => editItem(null, 'stock')) }, 'New shelf item'),
       h('button', { type: 'button', class: 'btn ghost', disabled: !!wait, onclick: fresh(() => editItem(null, 'jar')) }, 'New spice jar')),
@@ -174,7 +180,7 @@ async function offTheList(it, doc, was, asked) {
   const taken = new Set(was.unsent.map(q => q.id));
   let had = was.added.length > 0, unsure = false;
   for (const q of rows || []) {
-    if (!taken.has(q.id) && q.item !== it.id) continue;          // another item's (a deleted row carries no item)
+    if (!taken.has(q.id) && q.item !== it.id) continue;          // another item's (a row a 1.0 ledger deleted carries no item)
     if (q._deleted) { if (taken.has(q.id)) unsure = true; }        // read after the take-back landed: who had it?
     else if (q.synced) { if (taken.has(q.id) || when(q) >= (it.stateAt || 0)) had = true; }
     else if (!taken.has(q.id)) { ledger.del('queue', q.id); taken.add(q.id); }   // waiting, and not in this copy yet
@@ -189,6 +195,8 @@ function renderItem(it) {
   const s = jar ? jarState(it) : null;
   const t = jar ? tare(it) : null;
   const onList = it.state === 'low' || it.state === 'out';
+  // still waiting for Home Assistant: since when its entry went on the list, instead of "On the shopping list since"
+  const unsent = onList ? onTheList(it, queue()).unsent.map(when) : [], waitSince = unsent.length ? sinceText(Math.min(...unsent)) : '';
   const done = restocked[it.id], justNow = !onList && done && done.stateAt === it.stateAt && Date.now() - done.at < 60000;
   const calm = Date.now() < settleUntil ? ' settling' : '';
   return [
@@ -196,7 +204,8 @@ function renderItem(it) {
     h('div', { class: 'tape-wrap' }, h('span', { class: 'tape-cap' }, jar ? (TYPES[it.type] || TYPES.other).label : 'Shelf'), h('div', { class: 'tape' }, it.name)),
     it.place ? h('p', { class: 'where' }, h('b', {}, 'Kept: '), it.place) : null,
     onList ? h('div', { class: 'notice warn' }, h('p', {}, h('b', {}, it.state === 'out' ? 'Out. ' : 'Running low. '),
-      it.stateAt > SINCE ? `On the shopping list since ${dayText(today(new Date(it.stateAt)))}.` : 'On the shopping list.'))
+      unsent.length ? (waitSince ? `Waiting for Home Assistant since ${waitSince}.` : 'Waiting for Home Assistant.')
+        : it.stateAt > SINCE ? `On the shopping list since ${dayText(today(new Date(it.stateAt)))}.` : 'On the shopping list.'))
       : justNow ? h('div', { class: 'notice ok', role: 'status', style: done.h ? `min-height:${done.h}px` : null },
         h('p', {}, h('b', {}, 'Restocked.'), done.said == null ? ' Checking the shopping list…' : done.said ? ' ' + done.said : '')) : null,
     jar ? h('section', { class: 'card jar' },

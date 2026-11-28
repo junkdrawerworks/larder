@@ -1,6 +1,6 @@
 // The arithmetic behind Larder: how much is left in a jar, how old it is, and when to put something on the list.
 // No DOM here, so it is unit-tested.
-import { monthsSince, parseDay, today } from './kit/ui.js';
+import { monthsSince, parseDay, today, daysSince } from './kit/ui.js';
 
 // McCormick's guide to how long spices keep their flavour (quality, not safety): the first number is when it starts
 // to fade, the second when it's really past it.
@@ -139,4 +139,37 @@ export function leftovers(item, queue) {
 export function onTheList(item, queue) {
   const mine = queue.filter(q => q.item === item.id && !q._deleted);
   return { unsent: mine.filter(q => !q.synced), added: mine.filter(q => q.synced && when(q) >= (item.stateAt || 0)) };
+}
+
+// ---- is Home Assistant picking up the list?
+// It pulls the list every five minutes and marks each entry it takes (synced), which stamps the entry's _updated: the
+// newest of those is when it last picked something up. An entry that has waited half an hour since it reached the
+// ledger means it has stopped (or its package, its secrets or the automation is off). held: ids still on this phone
+// (its outbox), which haven't reached the ledger, so aren't Home Assistant's to pick up yet.
+export const HA_LATE = 30 * 60000;
+const REAL = Date.UTC(2020, 0, 1);   // an older time isn't one (the sample's ledger counts; Pinch before its clock)
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const clock = d => `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'am' : 'pm'}`;
+const date = (d, now) => `${MON[d.getMonth()]} ${d.getDate()}${d.getFullYear() === now.getFullYear() ? '' : ', ' + d.getFullYear()}`;
+export function haStatus(queue, now = Date.now(), held = []) {
+  const live = queue.filter(q => !q._deleted);
+  const stamp = q => (q._updated > REAL ? q._updated : when(q));   // when the ledger last had it from someone
+  const waiting = live.filter(q => !q.synced);
+  const sent = waiting.filter(q => !held.includes(q.id)).map(stamp);
+  const picked = live.filter(q => q.synced).map(stamp).filter(t => t > REAL);
+  const last = picked.length ? Math.max(...picked) : 0;
+  const late = sent.length > 0 && now - Math.min(...sent) > HA_LATE && now - last > HA_LATE;
+  if (!late) return { waiting, last, late, line: '', notice: null };
+  const n = new Date(now), d = new Date(last), days = daysSince(today(d), n);
+  const head = !last ? 'Home Assistant hasn\'t picked anything up yet.'
+    : `Home Assistant hasn't picked up the list since ${days < 1 ? clock(d) : `${date(d, n)} (${days === 1 ? '1 day' : days + ' days'})`}.`;
+  const notice = [head, 'Check it\'s running and the Larder automation is on.'];
+  return { waiting, last, late, line: notice.join(' '), notice };
+}
+// Since when, in a few words: the time today ('9:04 am'), the day this week ('Sat'), the date before that ('Nov 20',
+// with the year if it isn't this one); '' for a time that isn't one.
+export function sinceText(ms, now = new Date()) {
+  if (!(ms > REAL)) return '';
+  const d = new Date(ms), days = daysSince(today(d), now);
+  return days < 1 ? clock(d) : days < 7 ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] : date(d, now);
 }
