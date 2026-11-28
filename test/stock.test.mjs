@@ -257,6 +257,15 @@ test('ticked off Home Assistant\'s list: the entry marked bought restocks its it
   const cumin = { id: 'cumin', kind: 'jar', name: 'Cumin', state: 'out', stateAt: listed, bought: '2023-06-01', netG: 42.5, fullG: 238.5, tagged: '2023-06-02' };
   const jar = boughtDoc(cumin, { ...got, item: 'cumin' });
   assert.deepEqual([jar.state, jar.stateAt, jar.bought, jar.jarAt, jar.tareG, jar.fullG, jar.newSticker, 'tagged' in jar], ['ok', ticked, '2026-11-22', ticked, 196, null, true, false]);
+  // Pinch with no clock yet lists with at 1, so its entry is timed by when the sheet got it (_updated), and Home
+  // Assistant's bought mark moves that past the time it gave: restocked after the entry, so it doesn't mark the jar low
+  // again and get it restocked a second time
+  const pinch = { id: 'p1', item: 'cumin', text: 'Cumin, ground', why: 'pinch', at: 1, synced: true, bought: ticked, _updated: ticked + 2500 };
+  const low = { ...cumin, state: 'low', stateAt: listed };
+  assert.equal(listBought(low, [pinch]), pinch);
+  const back = boughtDoc(low, pinch);
+  assert.equal(back.stateAt, ticked + 2501);
+  assert.equal(pinchLow(back, [pinch]), null, 'the Pinch entry that restocked the jar marked it low again');
 });
 
 test('worth replacing: the fading and old jars not on the list already, oldest first, with their ages', () => {
