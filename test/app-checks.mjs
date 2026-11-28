@@ -273,6 +273,52 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await haChecks({ ctx, base, assert });
   await onListChecks({ ctx, base, assert });
   await newJarChecks({ ctx, base, assert });
+  await deleteChecks({ ctx, base, assert });
+}
+
+// An item deleted while its list entry waits for Home Assistant: the entry is taken back in the same save, so Home
+// Assistant doesn't add a thing Larder no longer has. One another phone made before the delete reached it is taken
+// back when Larder next loads.
+async function deleteChecks({ ctx, base, assert }) {
+  const { DemoLedger } = await import(new URL('../js/kit/ledger.js', import.meta.url));
+  const listed = Date.now() - 86400000;
+  const google = new DemoLedger({ 'larder.items': [{ id: 'rice', kind: 'stock', name: 'Rice', state: 'ok', stateAt: listed }, { id: 'tea', kind: 'stock', name: 'Tea', state: 'ok', stateAt: listed }] });
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const batches = [];
+    await phone.route('https://script.google.com/**', async route => {
+      const body = JSON.parse(route.request().postData() || '{}');
+      if (body.op === 'batch') batches.push(body.ops.map(o => `${o.op} ${o.coll} ${o.id}`));
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(body)) });
+    });
+    await phone.addInitScript(() => { try { localStorage.getItem('larder.ledger') || localStorage.setItem('larder.ledger',
+      JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); } catch {} });
+    const p = await phone.newPage();
+    const synced = () => p.waitForFunction(() => window.__larder.ledger.pending === 0 && /^(Up to date|Saved)$/.test(document.querySelector('#sync').textContent));
+    await p.goto(base + '#rice');
+    await p.click('text=Opened the last one');
+    await p.waitForSelector('.notice.warn >> text=Out.');
+    await synced();
+    const entry = Object.values(google.store['larder.queue']).find(q => q.item === 'rice');
+    assert.equal(entry.synced, false);
+    batches.length = 0;
+    await p.click('#app >> text=Edit');
+    await p.click('dialog >> text=Delete');
+    await p.waitForSelector('dialog[open] >> text=It comes off the shopping list too: Home Assistant hasn\'t got it yet.');
+    await p.click('dialog[open] button[type=submit]');
+    await p.waitForSelector('.search');
+    await synced();
+    assert.equal(google.store['larder.items'].rice._deleted, true);
+    assert.equal(google.store['larder.queue'][entry.id]._deleted, true, 'deleted, and Home Assistant would still add it');
+    assert.deepEqual(batches.map(b => b.sort()), [[`del items rice`, `del queue ${entry.id}`].sort()], 'not in the same save');
+    // another phone listed tea just before this one's delete reached the sheet: taken back at the next load
+    google.handle({ op: 'put', app: 'larder', coll: 'queue', id: 'qt9', doc: { item: 'tea', text: 'Tea', why: 'low', at: Date.now(), synced: false } });
+    await p.evaluate(() => { window.__larder.ledger.del('items', 'tea'); });
+    await synced();
+    await p.reload();
+    await p.waitForFunction(() => window.__larder.ledger.gone('queue', 'qt9') && window.__larder.ledger.pending === 0, null, { timeout: 10000 }).catch(() => {});
+    assert.equal(google.store['larder.queue'].qt9._deleted, true, 'a deleted item\'s entry from another phone still goes to Home Assistant');
+  } finally { await phone.close(); }
 }
 
 // Bought a new jar asks which: the same jar refilled keeps its sticker; a new one from the store doesn't have one (the

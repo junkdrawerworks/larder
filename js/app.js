@@ -324,7 +324,14 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   if (jar) unitBeside();
   const v = await asked;
   if (!v) return;
-  if (v.__danger) { if (await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.', 'Delete', { danger: true })) { ledger.del('items', it.id); go('#'); } return; }
+  // Deleted: its list entries still waiting for Home Assistant go in the same save, so it doesn't add a thing that's gone
+  if (v.__danger) {
+    const waiting = () => onTheList(it, queue()).unsent;
+    if (!await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.' + (waiting().length ? ' It comes off the shopping list too: Home Assistant hasn\'t got it yet.' : ''), 'Delete', { danger: true })) return;
+    ledger.del('items', it.id);
+    for (const q of waiting()) ledger.del('queue', q.id);
+    go('#'); return;
+  }
   // made from a sticker's page, and the item came in from the ledger while the sheet was open: keep that one
   if (!it && presetId && item(presetId)) { toast(`There's already ${item(presetId).name} on this sticker.`, 'bad'); go('#' + presetId); render(); return; }
   const doc = made(v, ready), id = doc.id;
@@ -379,6 +386,7 @@ render();
 // Pinch adds a list entry itself when a jar weighs in low; mark that jar low here, once.
 // And an entry left waiting from before the item's last restock (the phone that restocked it was closed before its
 // take-back went) is taken back, before Home Assistant's next pull adds it.
+// And one still waiting for an item that has been deleted (another phone listed it before the delete reached it).
 function reconcile() {
   const list = queue();   // once: each item's entries are its own, so taking one item's back doesn't change another's
   for (const it of items()) {
@@ -386,6 +394,7 @@ function reconcile() {
     if (q) ledger.put('items', { ...it, state: 'low', stateAt: when(q) });
     else for (const old of leftovers(it, list)) ledger.del('queue', old.id);
   }
+  for (const q of list) if (!q.synced && ledger.gone('items', q.item)) ledger.del('queue', q.id);
 }
 ledger.keepUp(['items', 'weighs', 'queue'], () => { reconcile(); render(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
