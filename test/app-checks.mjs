@@ -183,7 +183,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'f-net');
   await page.fill('#f-net', '3.12');
   assert.equal(await page.locator('.net-hint').textContent(), '= 88.5 g');
-  assert.equal(await page.locator('label[for=f-tare] span').textContent(), 'Empty jar weight in grams (if you know it)');
+  assert.equal(await page.locator('label[for=f-tare]').textContent(), 'Empty jar weight in grams (if you know it)');
   await page.click('dialog >> button[type=submit]');
   await page.waitForSelector('.tape >> text=Garlic powder');
   const garlic = () => page.evaluate(() => { const d = window.__larder.ledger.doc('items', 'garlic-powder'); return [d.netG, d.netUnit]; });
@@ -284,6 +284,10 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   // a screen reader's place: the item's name is a heading and takes the focus; Running low pressed, the focus goes to it
   await (await import('./kit-checks.mjs')).focusChecks({ browser: ctx.browser(), base, assert, row: 'a.row[href="#coffee"]', name: 'Coffee beans',
     press: async p => { await p.locator('button', { hasText: 'Running low' }).focus(); await p.keyboard.press('Enter'); }, kept: 'h2.tape' });
+  // a field is named by its label alone, and its hint is its description; the net weight's unit beside it is named Unit
+  await (await import('./kit-checks.mjs')).sheetNames({ browser: ctx.browser(), base, assert, path: '#coffee', open: ['#app >> text=Edit'],
+    fields: [['On the shopping list as', 'Brand and size help: "Coffee beans, 2 lb bag".'], ['Name', '']] });
+  await (await import('./kit-checks.mjs')).sheetNames({ browser: ctx.browser(), base, assert, path: '#cumin', open: ['#app >> text=Edit'], fields: [['Net weight on the label', ''], ['Unit', '']] });
   // what a screen reader is handed: a press's toast, not the screen; a search said once typing stops (it was five times for 'cumin')
   await (await import('./kit-checks.mjs')).liveChecks({ browser: ctx.browser(), base, assert, path: '#coffee', press: async p => p.click('text=Running low') });
   await (await import('./kit-checks.mjs')).liveChecks({ browser: ctx.browser(), base, assert, search: '.search', words: 'saffron' });

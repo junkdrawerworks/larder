@@ -367,7 +367,7 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
 function unitBeside() {
   const net = $('dialog[open] #f-net'), unit = $('dialog[open] #f-netUnit');
   if (!net || !unit) return;
-  const own = unit.closest('label'), row = h('span', { class: 'with-unit' }), hint = h('small', { class: 'net-hint', 'aria-live': 'polite' });
+  const own = unit.closest('.field'), row = h('span', { class: 'with-unit' }), hint = h('small', { class: 'net-hint', 'aria-live': 'polite' });
   net.replaceWith(row); row.append(net, unit); own.remove();
   unit.setAttribute('aria-label', 'Unit');
   row.after(hint);
