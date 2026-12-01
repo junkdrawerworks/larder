@@ -284,6 +284,9 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   // a screen reader's place: the item's name is a heading and takes the focus; Running low pressed, the focus goes to it
   await (await import('./kit-checks.mjs')).focusChecks({ browser: ctx.browser(), base, assert, row: 'a.row[href="#coffee"]', name: 'Coffee beans',
     press: async p => { await p.locator('button', { hasText: 'Running low' }).focus(); await p.keyboard.press('Enter'); }, kept: 'h2.tape' });
+  // what a screen reader is handed: a press's toast, not the screen; a search said once typing stops (it was five times for 'cumin')
+  await (await import('./kit-checks.mjs')).liveChecks({ browser: ctx.browser(), base, assert, path: '#coffee', press: async p => p.click('text=Running low') });
+  await (await import('./kit-checks.mjs')).liveChecks({ browser: ctx.browser(), base, assert, search: '.search', words: 'saffron' });
 }
 
 // Undo, in the toast for a few seconds after Running low and Delete: the item goes back as it was on the sheet, and its

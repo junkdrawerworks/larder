@@ -1,6 +1,6 @@
 // Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
 // and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
-import { $, $$, h, mount, toast, toastMs, undoToast, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink, onRoute } from './kit/ui.js';
+import { $, $$, h, mount, toast, toastMs, undoToast, announce, sayFound, sayLedger, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink, onRoute } from './kit/ui.js';
 import { Ledger, watchConnectLinks, refusal, refusedLine, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
@@ -54,7 +54,9 @@ function renderHome() {
   const q = queue(), ha = haStatus(q, Date.now(), ledger.waiting('queue')), old = worthReplacing(items());
   const waitedSince = id => { const w = ha.waiting.filter(x => x.item === id).map(when); return w.length ? Math.min(...w) : null; };
   const listed = items().filter(it => it.state === 'low' || it.state === 'out'), wait = ledger.notReady('items');
-  const search = h('input', { class: 'search', type: 'search', placeholder: 'Do I have…', value: filter, 'aria-label': 'Search', oninput: e => { filter = e.target.value; renderList(); } });
+  // what it found is said once typing stops (the list isn't read out at every letter)
+  const search = h('input', { class: 'search', type: 'search', placeholder: 'Do I have…', value: filter, 'aria-label': 'Search',
+    oninput: e => { filter = e.target.value; const n = renderList(); if (filter.trim()) sayFound(n, `No "${filter.trim()}". You don't have it.`); else announce(''); } });
   const listEl = h('ul', { class: 'list' });
   const empty = () => h('li', { class: 'empty' }, wait || (filter.trim() ? `No "${filter.trim()}". You don't have it.` : 'Nothing here yet.'));
   // what the list shows: buttons that are pressed or not (they filter the one list; there are no panels to tab between)
@@ -65,6 +67,7 @@ function renderHome() {
     const l = shown();
     mount(listEl, l.length ? l.map(row) : empty());
     showTab();
+    return l.length;
   }
   const row = it => {
     const s = it.kind === 'jar' ? (rows.get(it.id) || jarState(it)) : null;   // a jar another tab saved since the page was drawn
@@ -396,6 +399,8 @@ function render() {
 
 onRoute(() => { for (const id in restocked) if (route().id !== id) delete restocked[id]; render(); });
 ledger.on(() => { const st = $('#sync'); if (st) { st.className = 'sync ' + ledger.state; st.textContent = ledger.statusText(); } });
+// The ledger's line said aloud only when it goes wrong, and when it's saved again after that
+sayLedger(ledger);
 render();
 // Pinch adds a list entry itself when a jar weighs in low; mark that jar low here, once.
 // And an entry left waiting from before the item's last restock (the phone that restocked it was closed before its
