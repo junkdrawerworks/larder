@@ -290,6 +290,8 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await (await import('./kit-checks.mjs')).sheetNames({ browser: ctx.browser(), base, assert, path: '#cumin', open: ['#app >> text=Edit'], fields: [['Net weight on the label', ''], ['Unit', '']] });
   // the phone's text at 150% and 200%: names read whole, nothing runs off the screen
   await (await import('./kit-checks.mjs')).zoomChecks({ browser: ctx.browser(), base, assert, hashes: ['', '#coffee', '#cumin', '#hvac-filters'], sheet: { hash: '#cumin', open: ['#app >> text=Edit'] } });
+  // names a screen reader reads: no arrow drawn for the eye, every picture named
+  await (await import('./kit-checks.mjs')).nameChecks({ browser: ctx.browser(), base, assert, hashes: ['', '#coffee', '#cumin'], want: [['link', 'Everything']] });
   // what a screen reader is handed: a press's toast, not the screen; a search said once typing stops (it was five times for 'cumin')
   await (await import('./kit-checks.mjs')).liveChecks({ browser: ctx.browser(), base, assert, path: '#coffee', press: async p => p.click('text=Running low') });
   await (await import('./kit-checks.mjs')).liveChecks({ browser: ctx.browser(), base, assert, search: '.search', words: 'saffron' });

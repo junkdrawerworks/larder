@@ -1,6 +1,6 @@
 // Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
 // and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
-import { $, $$, h, mount, toast, toastMs, undoToast, announce, sayFound, sayLedger, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink, onRoute } from './kit/ui.js';
+import { $, $$, h, mount, toast, toastMs, undoToast, announce, sayFound, sayLedger, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink, onRoute, crumb } from './kit/ui.js';
 import { Ledger, watchConnectLinks, refusal, refusedLine, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
@@ -221,7 +221,7 @@ function renderItem(it) {
   const done = restocked[it.id], justNow = !onList && done && done.stateAt === it.stateAt && Date.now() - done.at < 60000;
   const calm = Date.now() < settleUntil ? ' settling' : '';
   return [
-    h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')),
+    crumb('#', 'Everything'),
     h('div', { class: 'tape-wrap' }, h('span', { class: 'tape-cap' }, jar ? (TYPES[it.type] || TYPES.other).label : 'Shelf'), h('h2', { class: 'tape' }, it.name)),
     it.place ? h('p', { class: 'where' }, h('b', {}, 'Kept: '), it.place) : null,
     onList ? h('div', { class: 'notice warn' }, h('p', {}, h('b', {}, it.state === 'out' ? 'Out. ' : replace ? 'To replace. ' : 'Running low. '),
@@ -387,7 +387,7 @@ function render() {
   let body;
   if (r.view === 'item') {
     const it = item(r.id), wait = ledger.notReady('items'), badId = refusal({ id: r.id });
-    body = it ? renderItem(it) : [h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')), h('p', { class: 'empty' }, wait || (badId ? `"${r.id}" can't be an item's id: letters, digits and dashes only.` : `Nothing called "${r.id}" yet.`)),
+    body = it ? renderItem(it) : [crumb('#', 'Everything'), h('p', { class: 'empty' }, wait || (badId ? `"${r.id}" can't be an item's id: letters, digits and dashes only.` : `Nothing called "${r.id}" yet.`)),
       !wait && !badId ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: fresh(() => item(r.id) ? render() : editItem(null, 'stock', r.id)) }, 'Make it a shelf item'),
         h('button', { type: 'button', class: 'btn ghost', onclick: fresh(() => item(r.id) ? render() : editItem(null, 'jar', r.id)) }, 'Make it a spice jar')) : null];
   } else body = renderHome();
