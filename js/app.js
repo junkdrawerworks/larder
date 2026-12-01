@@ -57,9 +57,10 @@ function renderHome() {
   const search = h('input', { class: 'search', type: 'search', placeholder: 'Do I have…', value: filter, 'aria-label': 'Search', oninput: e => { filter = e.target.value; renderList(); } });
   const listEl = h('ul', { class: 'list' });
   const empty = () => h('li', { class: 'empty' }, wait || (filter.trim() ? `No "${filter.trim()}". You don't have it.` : 'Nothing here yet.'));
-  const tabs = h('div', { class: 'tabs', role: 'tablist' }, [['all', 'Everything'], ['stock', 'Shelves'], ['jar', 'Spices']].map(([k, l]) =>
-    h('button', { type: 'button', role: 'tab', dataset: { tab: k }, onclick: () => { tab = k; filter = ''; render(); } }, l)));
-  const showTab = () => { const on = filter.trim() ? 'all' : tab; for (const b of tabs.children) b.setAttribute('aria-selected', String(b.dataset.tab === on)); };
+  // what the list shows: buttons that are pressed or not (they filter the one list; there are no panels to tab between)
+  const tabs = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Show' }, [['all', 'Everything'], ['stock', 'Shelves'], ['jar', 'Spices']].map(([k, l]) =>
+    h('button', { type: 'button', dataset: { tab: k }, onclick: () => { tab = k; filter = ''; render(); } }, l)));
+  const showTab = () => { const on = filter.trim() ? 'all' : tab; for (const b of tabs.children) b.setAttribute('aria-pressed', String(b.dataset.tab === on)); };
   function renderList() {
     const l = shown();
     mount(listEl, l.length ? l.map(row) : empty());
@@ -68,7 +69,7 @@ function renderHome() {
   const row = it => {
     const s = it.kind === 'jar' ? (rows.get(it.id) || jarState(it)) : null;   // a jar another tab saved since the page was drawn
     const sub = [it.place, s?.age ? (daysSince(it.bought) < 1 ? 'bought today' : ageText(it.bought) + ' old') : null].filter(Boolean).join(' · ');
-    return h('li', {}, h('a', { class: 'row', href: '#' + it.id },
+    return h('li', {}, h('a', { class: 'row', href: '#' + it.id, 'data-key': 'item:' + it.id },
       h('span', { class: 'main' }, h('span', { class: 't' }, it.name), sub ? h('span', { class: 's' }, sub) : null),
       s?.age && s.age.state !== 'fresh' ? h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]) : null,
       statusChip(it, s, q)));
@@ -79,7 +80,7 @@ function renderHome() {
     ha.late ? h('div', { class: 'notice warn ha-late' }, h('p', {}, h('b', {}, ha.notice[0]), ' ', ha.notice[1])) : null,
     listed.length ? h('section', { class: 'card on-list' }, h('h2', {}, 'On the list'),
       h('ul', { class: 'rows' }, listed.map(it => { const since = waitedSince(it.id);
-        return h('li', {}, h('a', { class: 'row', href: '#' + it.id },
+        return h('li', {}, h('a', { class: 'row', href: '#' + it.id, 'data-key': 'listed:' + it.id },
           h('span', { class: 'main' }, h('span', { class: 't' }, it.buy || it.name), h('span', { class: 's' }, since != null ? waitingLine(since) : 'On Home Assistant\'s list')),
           statusChip(it, rows.get(it.id), q))); }))) : null,
     // the spices to buy fresh at the shop, by McCormick's times, without opening every jar for its chip
@@ -218,7 +219,7 @@ function renderItem(it) {
   const calm = Date.now() < settleUntil ? ' settling' : '';
   return [
     h('p', { class: 'crumb' }, h('a', { href: '#' }, '‹ Everything')),
-    h('div', { class: 'tape-wrap' }, h('span', { class: 'tape-cap' }, jar ? (TYPES[it.type] || TYPES.other).label : 'Shelf'), h('div', { class: 'tape' }, it.name)),
+    h('div', { class: 'tape-wrap' }, h('span', { class: 'tape-cap' }, jar ? (TYPES[it.type] || TYPES.other).label : 'Shelf'), h('h2', { class: 'tape' }, it.name)),
     it.place ? h('p', { class: 'where' }, h('b', {}, 'Kept: '), it.place) : null,
     onList ? h('div', { class: 'notice warn' }, h('p', {}, h('b', {}, it.state === 'out' ? 'Out. ' : replace ? 'To replace. ' : 'Running low. '),
       unsent.length ? (waitSince ? `Waiting for Home Assistant since ${waitSince}.` : 'Waiting for Home Assistant.')

@@ -38,7 +38,8 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   // typed as a keyboard and a person do, and from the Spices tab: it's found, wherever it is
   const found = async q => { await page.fill('.search', q); return page.locator('.list .row .t').allTextContents(); };
   assert.deepEqual(await found('coffee'), ['Coffee beans'], "on the Spices tab, 'coffee' said you don't have it");
-  assert.equal(await page.locator('.tabs [aria-selected=true]').textContent(), 'Everything');
+  assert.equal(await page.locator('.tabs [aria-pressed=true]').textContent(), 'Everything');
+  assert.equal(await page.locator('.tabs [role=tab]').count(), 0, 'the filter claims to be tabs, with no panels to switch');
   assert.deepEqual(await found('cumin '), ['Cumin, ground'], 'a trailing space');
   assert.deepEqual(await found('ground cumin'), ['Cumin, ground'], 'word order');
   assert.deepEqual(await found('2 lb bag'), ['Coffee beans'], 'the shopping-list text');
@@ -280,6 +281,9 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await newJarChecks({ ctx, base, assert });
   await deleteChecks({ ctx, base, assert });
   await undoChecks({ ctx, base, assert });
+  // a screen reader's place: the item's name is a heading and takes the focus; Running low pressed, the focus goes to it
+  await (await import('./kit-checks.mjs')).focusChecks({ browser: ctx.browser(), base, assert, row: 'a.row[href="#coffee"]', name: 'Coffee beans',
+    press: async p => { await p.locator('button', { hasText: 'Running low' }).focus(); await p.keyboard.press('Enter'); }, kept: 'h2.tape' });
 }
 
 // Undo, in the toast for a few seconds after Running low and Delete: the item goes back as it was on the sheet, and its
