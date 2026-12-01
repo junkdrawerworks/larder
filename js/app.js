@@ -1,6 +1,6 @@
 // Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
 // and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
-import { $, $$, h, mount, toast, toastMs, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink, onRoute } from './kit/ui.js';
+import { $, $$, h, mount, toast, toastMs, undoToast, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink, onRoute } from './kit/ui.js';
 import { Ledger, watchConnectLinks, refusal, refusedLine, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
@@ -103,16 +103,23 @@ function settle() {
   setTimeout(() => $$('.settling').forEach(el => el.classList.remove('settling')), 720);
 }
 
+// Running low, Opened the last one, Empty, Replace it. Undo, for a few seconds, puts the item back as it was and takes
+// its new list entry back while Home Assistant hasn't got it (if it has, the item is back anyway, and the toast says so).
+const HA_HAD = 'Undone. If it\'s on Home Assistant\'s list already, tick it off there.';
+const onlyEntries = failed => failed.every(f => f.coll === 'queue') ? HA_HAD : '';
 function mark(it, state, why) {
   if (state === 'ok') return restock(it);
   it = item(it.id) || it;
   const now = Date.now();
-  const entry = queueEntry(it, queue(), why, newId(6), now);
-  if (entry) ledger.put('queue', entry);
-  ledger.put('items', { ...it, state, stateAt: now });
+  let entry;
+  const rec = ledger.undoable(() => {
+    entry = queueEntry(it, queue(), why, newId(6), now);
+    if (entry) ledger.put('queue', entry);
+    ledger.put('items', { ...it, state, stateAt: now });
+  });
   settle();
   buzz(60);
-  toast(entry ? 'On the list. Home Assistant picks it up within five minutes.' : 'Already on the list.');
+  undoToast(entry ? 'On the list. Home Assistant picks it up within five minutes.' : 'Already on the list.', ledger, rec, { render, said: onlyEntries });
   render();
 }
 
@@ -335,9 +342,8 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   if (v.__danger) {
     const waiting = () => onTheList(it, queue()).unsent;
     if (!await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.' + (waiting().length ? ' It comes off the shopping list too: Home Assistant hasn\'t got it yet.' : ''), 'Delete', { danger: true })) return;
-    ledger.del('items', it.id);
-    for (const q of waiting()) ledger.del('queue', q.id);
-    go('#'); return;
+    const rec = ledger.undoable(() => { ledger.del('items', it.id); for (const q of waiting()) ledger.del('queue', q.id); });
+    go('#'); undoToast(`${it.name} deleted.`, ledger, rec, { render, undone: () => go('#' + it.id) }); return;
   }
   // made from a sticker's page, and the item came in from the ledger while the sheet was open: keep that one
   if (!it && presetId && item(presetId)) { toast(`There's already ${item(presetId).name} on this sticker.`, 'bad'); go('#' + presetId); render(); return; }

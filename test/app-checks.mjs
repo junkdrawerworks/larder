@@ -279,6 +279,60 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await onListChecks({ ctx, base, assert });
   await newJarChecks({ ctx, base, assert });
   await deleteChecks({ ctx, base, assert });
+  await undoChecks({ ctx, base, assert });
+}
+
+// Undo, in the toast for a few seconds after Running low and Delete: the item goes back as it was on the sheet, and its
+// new list entry is taken back while Home Assistant hasn't got it; once it has, the item still comes back and the toast
+// says to tick it off there. A deleted item comes back with the entries it took off the list, and the page goes back to it.
+async function undoChecks({ ctx, base, assert }) {
+  const { DemoLedger } = await import(new URL('../js/kit/ledger.js', import.meta.url));
+  const was = Date.now() - 86400000;
+  const google = new DemoLedger({ 'larder.items': [{ id: 'rice', kind: 'stock', name: 'Rice', buy: 'Rice, 5 lb bag', state: 'ok', stateAt: was }] });
+  const phone = await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    await phone.route('https://script.google.com/**', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(google.handle(JSON.parse(route.request().postData() || '{}'))) }));
+    await phone.addInitScript(() => { try { localStorage.getItem('larder.ledger') || localStorage.setItem('larder.ledger',
+      JSON.stringify({ url: 'https://script.google.com/macros/s/AKfyTEST/exec', key: 'k'.repeat(40) })); } catch {} });
+    const p = await phone.newPage();
+    const synced = () => p.waitForFunction(() => window.__larder.ledger.pending === 0 && /^(Up to date|Saved)$/.test(document.querySelector('#sync').textContent));
+    const undo = async said => { await p.click('#toast.show .toast-act'); await p.waitForSelector(`#toast.show >> text=${said}`); };
+    const entries = () => Object.values(google.store['larder.queue'] || {});
+    await p.goto(base + '#rice');
+    await p.waitForSelector('text=Running low');
+    await p.click('text=Running low');
+    await p.waitForSelector('#toast.show >> text=On the list. Home Assistant picks it up within five minutes.');
+    await synced();
+    assert.deepEqual([google.store['larder.items'].rice.state, entries().length], ['low', 1]);
+    await undo('Undone.');
+    await p.waitForSelector('text=Running low');
+    await synced();
+    assert.deepEqual([google.store['larder.items'].rice.state, google.store['larder.items'].rice.stateAt, entries()[0]._deleted], ['ok', was, true], 'Running low stayed on the sheet');
+    // Home Assistant picked the entry up before Undo
+    await p.click('text=Opened the last one');
+    await synced();
+    const q = entries().find(e => !e._deleted);
+    google.write('larder.queue', { ...q, synced: true });
+    await undo("Undone. If it's on Home Assistant's list already, tick it off there.");
+    await synced();
+    assert.deepEqual([google.store['larder.items'].rice.state, google.store['larder.queue'][q.id].synced, google.store['larder.queue'][q.id]._deleted], ['ok', true, undefined]);
+    // Delete with an entry waiting: both come back, and the page goes back to the item
+    await p.click('text=Running low');
+    await synced();
+    const waiting = entries().find(e => !e._deleted && !e.synced);
+    await p.click('#app >> text=Edit');
+    await p.click('dialog >> text=Delete');
+    await p.click('dialog[open] button[type=submit]');
+    await p.waitForSelector('#toast.show >> text=Rice deleted.');
+    await synced();
+    assert.deepEqual([google.store['larder.items'].rice._deleted, google.store['larder.queue'][waiting.id]._deleted], [true, true]);
+    await undo('Undone.');
+    await p.waitForSelector('.tape >> text=Rice');
+    assert.equal(await p.evaluate(() => location.hash), '#rice');
+    await synced();
+    assert.deepEqual([google.store['larder.items'].rice._deleted, google.store['larder.items'].rice.state, google.store['larder.queue'][waiting.id]._deleted],
+      [undefined, 'low', undefined], 'the delete wasn\'t taken back on the sheet');
+  } finally { await phone.close(); }
 }
 
 // An item deleted while its list entry waits for Home Assistant: the entry is taken back in the same save, so Home
