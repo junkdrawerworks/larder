@@ -1,12 +1,19 @@
 /* Larder: paprika and mustard. */
 :root { --accent: #B8452A; --accent-ink: #FFF6EA; --tape: #E9B949; --tape-ink: #3A1A0E; --tape-edge: #B98B1E; }
 @media (prefers-color-scheme: dark) { :root { --accent: #F0A07F; --accent-ink: #2A120A; --tape: #C99A2E; --tape-edge: #7A5A10; } }
-.crumb { margin: 0 0 8px; font-size: 15px; } .crumb a { color: var(--ink2); text-decoration: none; }
 .where { margin: -4px 0 12px; }
-.tabs { display: flex; border: 2px solid var(--ink); border-radius: 10px; overflow: hidden; margin: 0 0 12px; }
-.tabs button { flex: 1; border: 0; background: transparent; padding: 9px 6px; font-weight: 600; color: var(--ink2); }
-.tabs button[aria-selected="true"] { background: var(--ink); color: var(--bg); }
+.tabs { display: flex; flex-wrap: wrap; border: 2px solid var(--ink); border-radius: 10px; overflow: hidden; margin: 0 0 12px; } /* a narrow page (larger text): a row each, none cut off */
+.tabs button { flex: 1; border: 0; background: transparent; padding: 10px 6px; font-weight: 600; color: var(--ink2); }
+.tabs button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
 .row .chip + .chip { margin-left: -6px; }
 .jar .big b { font: 700 56px/1 var(--display); }
 .jar .big span { color: var(--ink2); }
-ul.plain { margin: 0; padding-left: 18px; } ul.plain li { margin: 4px 0; }
+.on-list .rows { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }   /* a thumb's row each; long text wraps */
+.on-list .row { min-height: 44px; padding: 8px 12px; background: var(--bg); }
+.btns.settling { pointer-events: none; }   /* just after a press: a double tap's second tap presses nothing */
+.with-unit { display: flex; gap: 8px; } .with-unit input { flex: 1; min-width: 0; } .with-unit select { width: 5.5em; flex: none; }
+.net-hint:empty { display: none; }
+/* The red button of a confirm (Delete, Write over it): white with a red border and red words, like Delete inside Edit,
+   so it can't be taken for Save in Larder's paprika, which is a red too. The other apps keep the solid red. */
+dialog.sheet .sheet-bar .btn.danger:not(.ghost) { background: var(--panel); color: var(--bad); border-color: var(--bad); }
+.worth p { margin: 0; }

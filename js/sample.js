@@ -2,7 +2,7 @@
 export const SAMPLE = {
   'larder.items': [
     { id: 'coffee', name: 'Coffee beans', kind: 'stock', place: 'Pantry, top shelf', buy: 'Coffee beans, 2 lb bag', state: 'ok' },
-    { id: 'hvac-filters', name: 'Furnace filters', kind: 'stock', place: 'Basement shelf', buy: 'Furnace filters 16x25x1 (2)', state: 'low', stateAt: 1 },
+    { id: 'hvac-filters', name: 'Furnace filters', kind: 'stock', place: 'Basement shelf', buy: 'Furnace filters 16x25x1 (2)', state: 'low', stateAt: Date.parse('2026-11-24T12:00:00Z') },
     { id: 'aa', name: 'AA batteries', kind: 'stock', place: 'Hall closet drawer', buy: 'AA batteries', state: 'ok' },
     { id: 'dog-food', name: 'Dog food', kind: 'stock', place: 'Mudroom bin', buy: 'Dog food, 24 lb', state: 'ok' },
     { id: 'smoked-paprika', name: 'Smoked paprika', kind: 'jar', type: 'ground', place: 'Spice drawer', netG: 49.6, fullG: 247.6, bought: '2026-02-10', state: 'ok' },
@@ -16,6 +16,6 @@ export const SAMPLE = {
     { id: 'w3', item: 'oregano', gross: 211.2, at: Date.parse('2026-11-18T12:40:00Z') },
   ],
   'larder.queue': [
-    { id: 'q1', item: 'hvac-filters', text: 'Furnace filters 16x25x1 (2)', why: 'low', at: Date.parse('2026-11-24T09:00:00Z'), synced: true },
+    { id: 'q1', item: 'hvac-filters', text: 'Furnace filters 16x25x1 (2)', why: 'low', at: Date.parse('2026-11-24T12:00:00Z'), synced: true },
   ],
 };
