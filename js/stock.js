@@ -64,21 +64,36 @@ export function left(item, grossG) {
   return { g, pct: Math.max(0, Math.min(100, Math.round((g / item.netG) * 100))) };
 }
 
-// How old the jar is against its type's guide: 'fresh', 'fading' or 'old'.
+// The month printed on the jar ('2027-04', Best by): the first day after it, local time, or null when there's none.
+export function bestByEnd(item) {
+  const m = /^(\d{4})-(\d{2})/.exec(item.bestBy || '');
+  return m && +m[2] >= 1 && +m[2] <= 12 ? new Date(+m[1], +m[2], 1) : null;
+}
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const bestByText = item => bestByEnd(item) ? `best by ${MONTHS[+item.bestBy.slice(5, 7) - 1]} ${item.bestBy.slice(0, 4)}` : '';
+export const BEST_BY_OLD = 12;   // months past the printed month when a jar goes from fading to old (ours, not McCormick's)
+// 'fresh', 'fading' or 'old'. By the date printed on the jar when it has one (it says more about this jar than the day it
+// was bought): fresh to the end of that month, fading for a year after, then old. Otherwise by how long ago it was bought,
+// against its type's guide. null with neither. since: the day it began to fade; months: since it was bought, or null.
 export function freshness(item, now = new Date()) {
-  if (!item.bought) return null;
+  const m = item.bought ? monthsSince(item.bought, now) : null, end = bestByEnd(item);
+  if (end) {
+    const old = new Date(end.getFullYear(), end.getMonth() + BEST_BY_OLD, 1);
+    return { months: m, since: end, state: now < end ? 'fresh' : now < old ? 'fading' : 'old' };
+  }
+  if (m == null) return null;
   const t = TYPES[item.type] || TYPES.other;
-  const m = monthsSince(item.bought, now);
-  const fresh = item.freshMonths > 0 ? item.freshMonths : t.fresh;
-  return { months: m, state: m < fresh ? 'fresh' : m < Math.max(t.old, fresh) ? 'fading' : 'old' };
+  const fresh = item.freshMonths > 0 ? item.freshMonths : t.fresh, since = parseDay(item.bought);
+  since.setMonth(since.getMonth() + fresh);
+  return { months: m, since, state: m < fresh ? 'fresh' : m < Math.max(t.old, fresh) ? 'fading' : 'old' };
 }
 
-// The jars worth replacing by McCormick's times (fading or old) that aren't on the list already, oldest first:
-// [{ item, age: '3.4 yr' }], for the home page's card ("Worth replacing: Cumin, ground (3.4 yr), Oregano (14 mo)").
+// The jars worth replacing (fading or old) that aren't on the list already, the one fading longest first:
+// [{ item, age: '3.4 yr' or 'best by Apr 2024' }], for the home page's card ("Worth replacing: Cumin, ground (3.4 yr)").
 export function worthReplacing(items, now = new Date()) {
-  return items.filter(it => it.kind === 'jar' && (it.state || 'ok') === 'ok' && freshness(it, now)?.state !== 'fresh' && freshness(it, now))
-    .sort((a, b) => parseDay(a.bought) - parseDay(b.bought) || a.name.localeCompare(b.name))
-    .map(item => ({ item, age: ageText(item.bought, now) }));
+  return items.filter(it => it.kind === 'jar' && (it.state || 'ok') === 'ok').map(item => ({ item, f: freshness(item, now) }))
+    .filter(x => x.f && x.f.state !== 'fresh').sort((a, b) => a.f.since - b.f.since || a.item.name.localeCompare(b.item.name))
+    .map(({ item }) => ({ item, age: bestByText(item) || ageText(item.bought, now) }));
 }
 
 // When a weighing or a list entry happened: its own time, or, from a Pinch that has no clock yet (it sends a weighing
@@ -117,10 +132,11 @@ export function rowsFor(items, weighs, now = new Date()) {
   return items.map(item => ({ item, ...jarStateIn(item, latest, now) }));
 }
 
-// A new jar of the same thing: off the list, bought today, its weighings start again from now, and the empty jar's
+// A new jar of the same thing: off the list, bought today, the old jar's Best by gone, its weighings start again from now, and the empty jar's
 // weight carries over (the same jar refilled, or the same brand's; Edit changes it).
 export function newJar(item, now = Date.now()) {
-  return { ...item, state: 'ok', stateAt: now, bought: today(new Date(now)), jarAt: now, tareG: tare(item) ?? item.tareG, fullG: null };
+  const { bestBy, ...rest } = item;
+  return { ...rest, state: 'ok', stateAt: now, bought: today(new Date(now)), jarAt: now, tareG: tare(item) ?? item.tareG, fullG: null };
 }
 
 // Search: every word typed is found in the name, the place or the shopping-list text, the kit's way (js/kit/find.js,

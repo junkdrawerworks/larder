@@ -4,7 +4,7 @@ import { $, $$, h, mount, toast, toastMs, undoToast, announce, sayFound, sayLedg
 import { Ledger, watchConnectLinks, refusal, refusedLine, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, matches, restockedEntry, offGroceries, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, isLow, queueEntry, when, latestWeighs, jarStateIn, rowsFor, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, worthReplacing, listedFor, moveStatus, sinceText, nameList } from './stock.js';
+import { TYPES, matches, bestByText, bestByEnd, jarSince, restockedEntry, offGroceries, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, isLow, queueEntry, when, latestWeighs, jarStateIn, rowsFor, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, worthReplacing, listedFor, moveStatus, sinceText, nameList } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -71,7 +71,7 @@ function renderHome() {
   }
   const row = it => {
     const s = it.kind === 'jar' ? (rows.get(it.id) || jarState(it)) : null;   // a jar another tab saved since the page was drawn
-    const sub = [it.place, s?.age ? (daysSince(it.bought) < 1 ? 'bought today' : ageText(it.bought) + ' old') : null].filter(Boolean).join(' · ');
+    const sub = [it.place, s?.age ? bestByText(it) || (daysSince(it.bought) < 1 ? 'bought today' : ageText(it.bought) + ' old') : null].filter(Boolean).join(' · ');
     return h('li', {}, h('a', { class: 'row', href: '#' + it.id, 'data-key': 'item:' + it.id },
       h('span', { class: 'main' }, h('span', { class: 't' }, it.name), sub ? h('span', { class: 's' }, sub) : null),
       s?.age && s.age.state !== 'fresh' ? h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]) : null,
@@ -242,8 +242,8 @@ function renderItem(it) {
         h('div', { class: 'meter ' + (isLow(it, s.left.pct) ? 'warn' : '') }, h('i', { style: `width:${s.left.pct}%` })),
         h('p', { class: 'muted' }, `Weighed on Pinch ${stampText(when(s.w))}.`)]
         : h('p', { class: 'muted' }, s.w ? `Pinch weighed it at ${s.w.gross} g, but the empty jar's weight isn't known yet.`
-          : 'Not weighed since it was bought. ' + (it.newSticker ? 'Write its sticker below, then set it on Pinch.' : 'Set it on Pinch.')),
-      s.age ? h('p', {}, h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]), daysSince(it.bought) < 1 ? ' Bought today' : ` Bought ${dayText(it.bought)} · ${ageText(it.bought)} old`) : h('p', { class: 'muted' }, 'No purchase date.'),
+          : (it.bought ? 'Not weighed since it was bought. ' : 'Not weighed yet. ') + (it.newSticker ? 'Write its sticker below, then set it on Pinch.' : 'Set it on Pinch.')),
+      s.age ? h('p', {}, h('span', { class: 'chip ' + AGE[s.age.state][0] }, AGE[s.age.state][1]), ' ' + [bestByText(it).replace(/^b/, 'B'), !it.bought ? '' : daysSince(it.bought) < 1 ? 'Bought today' : `Bought ${dayText(it.bought)} · ${ageText(it.bought)} old`].filter(Boolean).join(' · ')) : h('p', { class: 'muted' }, 'No Best by or bought date yet.'),
       !t && s.w && it.netG ? h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => { ledger.put('items', { ...it, fullG: s.w.gross }); toast('Full weight set.'); render(); } }, `It was full: use ${s.w.gross} g`)) : null,
       h('dl', { class: 'facts' },
         it.netG ? [h('dt', {}, 'Net weight'), h('dd', {}, it.netUnit === 'oz' ? `${ozText(it.netG)} oz (${it.netG} g)` : it.netG + ' g')] : null,
@@ -289,15 +289,18 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
     { name: 'type', label: 'Kind', type: 'select', value: it?.type || 'ground', options: Object.entries(TYPES).map(([k, v]) => [k, v.label]) },
     { name: 'net', label: 'Net weight on the label', value: netWas, placeholder: '3.12', inputmode: 'decimal' },
     { name: 'netUnit', label: 'Unit', type: 'select', value: unitWas, options: [['oz', 'oz'], ['g', 'g']] },
-    { name: 'bought', label: 'Bought', type: 'date', value: it?.bought || today() },
+    { name: 'bestBy', label: 'Best by', type: 'month', value: it?.bestBy, hint: 'Printed on the jar. The month is enough.' },
+    { name: 'bought', label: 'Bought (if you know it)', type: 'date', value: it?.bought, hint: 'Used for its age when there\'s no Best by.' },
     { name: 'tare', label: 'Empty jar weight in grams (if you know it)', value: it?.tareG ? String(it.tareG) : '', placeholder: 'Leave blank: Pinch works it out from a full jar', inputmode: 'decimal' },
     { name: 'low', label: 'Put it on the list at (%)', type: 'number', value: it?.lowPct || 20, inputmode: 'numeric' });
   fields.push({ name: 'note', label: 'Note', type: 'textarea', rows: 2, value: it?.note });
-  // The jar's weights as typed: the net weight in grams, with the unit it was typed in, and the empty jar's; or the
+  // The jar's Best by and weights as typed: the net weight in grams, with the unit it was typed in, and the empty jar's; or the
   // line that says why they don't read.
   const weights = v => {
     let net = null, netUnit = v.netUnit === 'g' ? 'g' : 'oz', tareG = null;
     if (!jar) return { net, netUnit, tareG };
+    // a browser with no month picker (Firefox, Safari on a computer) gives a plain box to type in
+    if (v.bestBy && !bestByEnd(v)) return { field: 'bestBy', line: 'Best by: the year and month, like 2027-04.' };
     net = v.net === '' ? null : netGrams(v.net, netUnit);
     if (v.net && net == null) return { field: 'net', line: 'Net weight: a number, like 3.12.' };
     tareG = v.tare.trim() === '' ? null : netGrams(v.tare, 'g');   // grams, a comma for the decimal point as in the net weight
@@ -310,7 +313,9 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   const made = (v, w) => {
     const id = it?.id || presetId || uniqueSlug(v.name, new Set(ledger.docs('items').map(x => x.id)));
     const doc = { ...(it || { state: 'ok', stateAt: Date.now() }), id, kind, name: v.name, place: v.place, buy: v.buy, note: v.note };
-    if (jar) Object.assign(doc, { type: v.type, netG: w.net, netUnit: w.netUnit, bought: v.bought, tareG: w.tareG, lowPct: Number(v.low) || 20 });
+    if (jar) Object.assign(doc, { type: v.type, netG: w.net, netUnit: w.netUnit, bought: v.bought || null, bestBy: v.bestBy || null, tareG: w.tareG, lowPct: Number(v.low) || 20 });
+    // with no bought date, its weighings still start somewhere: today for a new jar, where they did for one that had a date
+    if (jar && !v.bought) doc.jarAt = it ? jarSince(it) : new Date().setHours(0, 0, 0, 0);
     return doc;
   };
   // A Save that can't go keeps the sheet open with everything typed: a weight that doesn't read, or the ledger not

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, listBought, restockedEntry, offGroceries, boughtDoc, worthReplacing, listedFor, moveStatus, sinceText, rowsFor, nameList } from '../js/stock.js';
+import { matches, bestByText, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, listBought, restockedEntry, offGroceries, boughtDoc, worthReplacing, listedFor, moveStatus, sinceText, rowsFor, nameList } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -313,4 +313,23 @@ test('deleted from Groceries by hand', () => {
   assert.equal(offGroceries(it, [{ ...q, gone: undefined }]), false);
   assert.equal(offGroceries(it, []), false);
   assert.equal(offGroceries(it, [q, { id: 'q2', item: 'tea', at: 200, synced: false }]), false);
+});
+
+test('Best by: fresh to the end of the month, fading for a year, then old, whatever the bought date says', () => {
+  const f = (bestBy, now, more = {}) => freshness({ type: 'herb', bestBy, ...more }, now)?.state;
+  assert.equal(f('2026-11', new Date(2026, 10, 30, 23)), 'fresh');
+  assert.equal(f('2026-11', new Date(2026, 11, 1)), 'fading');
+  assert.equal(f('2026-11', new Date(2027, 10, 30)), 'fading');
+  assert.equal(f('2026-11', new Date(2027, 11, 1)), 'old');
+  assert.equal(f('2028-03', new Date(2026, 10, 26), { bought: '2020-01-01' }), 'fresh', 'the printed date wins');
+  assert.equal(f('', new Date(2026, 10, 26)), undefined);
+  assert.equal(f('2026-13', new Date(2026, 10, 26)), undefined);
+  assert.equal(bestByText({ bestBy: '2024-04' }), 'best by Apr 2024');
+  assert.equal(bestByText({}), '');
+});
+test('Best by in Worth replacing, sorted by how long each has been fading; a new jar drops the old date', () => {
+  const now = new Date(2026, 10, 26), jar = (id, more) => ({ id, name: id, kind: 'jar', type: 'ground', ...more });
+  assert.deepEqual(worthReplacing([jar('a', { bought: '2023-06-01' }), jar('b', { bestBy: '2022-02' }), jar('c', { bestBy: '2027-02' }), jar('d', {})], now).map(x => x.age), ['best by Feb 2022', '3.4 yr']);
+  const n = newJar(jar('b', { bestBy: '2022-02' }), now.getTime());
+  assert.deepEqual(['bestBy' in n, n.bought, freshness(n, now).state], [false, '2026-11-26', 'fresh']);
 });

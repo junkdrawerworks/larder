@@ -162,6 +162,8 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await page.click('text=Make it a spice jar');
   await page.fill('#f-name', 'Garam masala');
   await page.fill('#f-net', '1.5');
+  assert.equal(await page.inputValue('#f-bought'), '', 'a jar from the cupboard starts as bought today');
+  await page.fill('#f-bought', await page.evaluate(() => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }));
   await page.click('dialog >> button[type=submit]');
   await page.waitForSelector('.tape >> text=Garam masala');
   assert.match(await page.locator('.jar').textContent(), /Bought today/, 'a jar bought today');
@@ -279,6 +281,7 @@ export async function appChecks({ page, ctx, base, assert, problems }) {
   await (await import('./kit-checks.mjs')).draftChecks({ browser: ctx.browser(), base, assert, path: '#cumin', open: ['#app >> text=Edit'], field: 'f-note' });
   await onListChecks({ ctx, base, assert });
   await newJarChecks({ ctx, base, assert });
+  await bestByChecks({ page, base, assert });
   await deleteChecks({ ctx, base, assert });
   await undoChecks({ ctx, base, assert });
   // a screen reader's place: the item's name is a heading and takes the focus; Running low pressed, the focus goes to it
@@ -393,6 +396,33 @@ async function deleteChecks({ ctx, base, assert }) {
     await p.waitForFunction(() => window.__larder.ledger.gone('queue', 'qt9') && window.__larder.ledger.pending === 0, null, { timeout: 10000 }).catch(() => {});
     assert.equal(google.store['larder.queue'].qt9._deleted, true, 'a deleted item\'s entry from another phone still goes to the script');
   } finally { await phone.close(); }
+}
+
+// A jar from the back of the cupboard: only the Best by on its label. It's judged by that, Pinch's weighings count from
+// the day it was set up, it's in Worth replacing by its printed month, and a new jar doesn't keep the old one's date.
+async function bestByChecks({ page, base, assert }) {
+  await page.goto('about:blank');
+  await page.goto(base + '?demo#nutmeg');
+  await page.click('text=Make it a spice jar');
+  await page.fill('#f-name', 'Nutmeg');
+  await page.fill('#f-bestBy', '2024-04');
+  await page.click('dialog >> button[type=submit]');
+  await page.waitForSelector('.tape >> text=Nutmeg');
+  const jar = () => page.locator('.jar').innerText();
+  assert.match(await jar(), /Not weighed yet\. Set it on Pinch\./);
+  assert.match(await jar(), /Best by Apr 2024/);
+  assert.doesNotMatch(await jar(), /Bought/);
+  const doc = () => page.evaluate(() => window.__larder.ledger.doc('items', 'nutmeg'));
+  assert.deepEqual([(await doc()).bought, (await doc()).bestBy], [null, '2024-04']);
+  await page.evaluate(() => { window.__larder.ledger.put('weighs', { id: 'w-nut', item: 'nutmeg', gross: 230, at: Date.now() }); window.__larder.render(); });
+  await page.waitForSelector('text=Pinch weighed it at 230 g');
+  await page.goto(base + '?demo#');
+  await page.waitForSelector('text=Nutmeg (best by Apr 2024)');
+  await page.goto(base + '?demo#nutmeg');
+  await page.click('text=Bought a new jar');
+  await page.click('dialog >> text=Refilled the same jar');
+  await page.waitForSelector('.jar >> text=Bought today');
+  assert.doesNotMatch(await jar(), /Best by/);
 }
 
 // Bought a new jar asks which: the same jar refilled keeps its sticker; a new one from the store doesn't have one (the
