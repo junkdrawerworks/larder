@@ -1,10 +1,10 @@
 // Larder: a sticker on the shelf (or under a spice jar) for each thing you keep. Tap it when you open the last one
-// and it goes on Home Assistant's shopping list; for spices, it shows how much is left and how old the jar is.
+// and it goes on your Groceries list; for spices, it shows how much is left and how old the jar is.
 import { $, $$, h, mount, toast, toastMs, undoToast, announce, sayFound, sayLedger, sheet, confirmSheet, route, go, dayText, ageText, daysSince, stampText, today, buzz, held, sampleLink, onRoute, crumb } from './kit/ui.js';
 import { Ledger, watchConnectLinks, refusal, refusedLine, STILL_LOADING } from './kit/ledger.js';
 import { tagUrl, uniqueSlug, newId } from './kit/tags.js';
 import { nfcPanel } from './kit/panel.js';
-import { TYPES, matches, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, isLow, queueEntry, when, latestWeighs, jarStateIn, rowsFor, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, worthReplacing, listedFor, haStatus, sinceText, nameList } from './stock.js';
+import { TYPES, matches, restockedEntry, offGroceries, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, isLow, queueEntry, when, latestWeighs, jarStateIn, rowsFor, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, worthReplacing, listedFor, moveStatus, sinceText, nameList } from './stock.js';
 import { SAMPLE } from './sample.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -45,14 +45,14 @@ function statusChip(it, s, list = []) {
 // nothing anywhere matched. A tab shows its own things and clears the search.
 const shown = () => filter.trim() ? items().filter(it => matches(it, filter)) : items().filter(it => tab === 'all' || (tab === 'jar') === (it.kind === 'jar'));
 // On the list, at the top of the page whenever anything is on it (under every item it was 25,000 px down a long
-// larder): a row for each, opening the item, that says whether Home Assistant has it yet, and since when it has waited.
-// Once one has waited half an hour (Home Assistant pulls every five minutes) a notice above the card says Home
-// Assistant has stopped picking up the list.
-const waitingLine = since => { const t = sinceText(since); return t ? `Waiting for Home Assistant since ${t}` : 'Waiting for Home Assistant'; };
+// larder): a row for each, opening the item, that says whether it's on Groceries yet, and since when it has waited.
+// Once one has waited half an hour (the ledger's script moves the list every five minutes) a notice above the card says
+// nothing has reached Groceries since then.
+const waitingLine = since => { const t = sinceText(since); return t ? `Waiting to go on Groceries since ${t}` : 'Waiting to go on Groceries'; };
 function renderHome() {
   const list = shown(), rows = new Map(rowsFor(items(), weighs()).map(r => [r.item.id, r]));   // typing in the search reuses these
-  const q = queue(), ha = haStatus(q, Date.now(), ledger.waiting('queue')), old = worthReplacing(items());
-  const waitedSince = id => { const w = ha.waiting.filter(x => x.item === id).map(when); return w.length ? Math.min(...w) : null; };
+  const q = queue(), moving = moveStatus(q, Date.now(), ledger.waiting('queue')), old = worthReplacing(items());
+  const waitedSince = id => { const w = moving.waiting.filter(x => x.item === id).map(when); return w.length ? Math.min(...w) : null; };
   const listed = items().filter(it => it.state === 'low' || it.state === 'out'), wait = ledger.notReady('items');
   // what it found is said once typing stops (the list isn't read out at every letter)
   const search = h('input', { class: 'search', type: 'search', placeholder: 'Do I have…', value: filter, 'aria-label': 'Search',
@@ -80,11 +80,11 @@ function renderHome() {
   mount(listEl, list.length ? list.map(row) : empty());
   showTab();
   return [
-    ha.late ? h('div', { class: 'notice warn ha-late' }, h('p', {}, h('b', {}, ha.notice[0]), ' ', ha.notice[1])) : null,
+    moving.late ? h('div', { class: 'notice warn move-late' }, h('p', {}, h('b', {}, moving.notice[0]), ' ', moving.notice[1])) : null,
     listed.length ? h('section', { class: 'card on-list' }, h('h2', {}, 'On the list'),
       h('ul', { class: 'rows' }, listed.map(it => { const since = waitedSince(it.id);
         return h('li', {}, h('a', { class: 'row', href: '#' + it.id, 'data-key': 'listed:' + it.id },
-          h('span', { class: 'main' }, h('span', { class: 't' }, it.buy || it.name), h('span', { class: 's' }, since != null ? waitingLine(since) : 'On Home Assistant\'s list')),
+          h('span', { class: 'main' }, h('span', { class: 't' }, it.buy || it.name), h('span', { class: 's' }, since != null ? waitingLine(since) : offGroceries(it, q) ? 'Deleted from Groceries' : 'On your Groceries list')),
           statusChip(it, rows.get(it.id), q))); }))) : null,
     // the spices to buy fresh at the shop, by McCormick's times, without opening every jar for its chip
     old.length ? h('section', { class: 'card worth' }, h('p', {}, h('b', {}, 'Worth replacing: '),
@@ -108,9 +108,9 @@ function settle() {
 }
 
 // Running low, Opened the last one, Empty, Replace it. Undo, for a few seconds, puts the item back as it was and takes
-// its new list entry back while Home Assistant hasn't got it (if it has, the item is back anyway, and the toast says so).
-const HA_HAD = 'Undone. If it\'s on Home Assistant\'s list already, tick it off there.';
-const onlyEntries = failed => failed.every(f => f.coll === 'queue') ? HA_HAD : '';
+// its new list entry back while the ledger's script hasn't got it (if it has, the item is back anyway, and the toast says so).
+const ADDED = 'Undone. If it\'s on your Groceries list already, tick it off there.';
+const onlyEntries = failed => failed.every(f => f.coll === 'queue') ? ADDED : '';
 function mark(it, state, why) {
   if (state === 'ok') return restock(it);
   it = item(it.id) || it;
@@ -123,12 +123,12 @@ function mark(it, state, why) {
   });
   settle();
   buzz(60);
-  undoToast(entry ? 'On the list. Home Assistant picks it up within five minutes.' : 'Already on the list.', ledger, rec, { render, said: onlyEntries });
+  undoToast(entry ? 'On the list. It reaches Groceries within five minutes.' : 'Already on the list.', ledger, rec, { render, said: onlyEntries });
   render();
 }
 
 // The list as the sheet has it now: true once a sync has come back, false if none does in 8 s (no signal). This
-// phone's copy can be minutes old (a sticker tap opens the page from it), and Home Assistant may have fetched an
+// phone's copy can be minutes old (a sticker tap opens the page from it), and the ledger's script may have fetched an
 // entry since.
 const upToDate = () => Promise.race([ledger.sync(['queue']), new Promise(r => setTimeout(() => r(false), 8000))]);
 // Sends what's waiting now, and says whether these queue writes reached the sheet (a send already on its way when
@@ -148,11 +148,11 @@ function onSheet(id) {
 // moves under a second tap), then what the sheet said. It stays while the page is open, for a minute. An answer that
 // comes once its page is closed is a toast that names the item, with any others that land while it shows.
 const restocked = {};   // item id: { at, stateAt, h, said: null while asking, '' with nothing to say, or the answer }
-const SAID = { had: 'Tick it off Home Assistant\'s list too.', gone: 'Taken off the list before Home Assistant got it.',
-  unsure: 'If it\'s on Home Assistant\'s list, tick it off there.' };
-const LATE = { had: ['tick it off Home Assistant\'s list too.', 'Tick these off Home Assistant\'s list: '],
-  gone: ['taken off the list before Home Assistant got it.', 'Taken off the list before Home Assistant got them: '],
-  unsure: ['if it\'s on Home Assistant\'s list, tick it off there.', 'If these are on Home Assistant\'s list, tick them off there: '] };
+const SAID = { had: 'It comes off your Groceries list within five minutes.', gone: 'Taken off the list before it reached Groceries.',
+  unsure: 'If it\'s on your Groceries list, it comes off within five minutes.' };
+const LATE = { had: ['it comes off your Groceries list within five minutes.', 'These come off your Groceries list within five minutes: '],
+  gone: ['taken off the list before it reached Groceries.', 'Taken off the list before they reached Groceries: '],
+  unsure: ['if it\'s on your Groceries list, it comes off within five minutes.', 'If these are on your Groceries list, they come off within five minutes: '] };
 let heard = [], heardUntil = 0;
 function answered(it, kind) {
   const r = route(), mine = restocked[it.id];
@@ -173,9 +173,9 @@ function answered(it, kind) {
 }
 
 // Restocked, or a new jar: off the list. A new jar from the store (store: true) has no sticker yet: the old jar's
-// went out with the old jar. It's saved as not written (newSticker), and the page goes down to the sticker panel. The entries this copy has waiting for Home Assistant are taken back at once,
-// in the same save as the item, and sent straight away, so a tab closed a moment later has still sent them (Home
-// Assistant skips deleted entries; taking back one it had already added does no harm). Whether it had is only known
+// went out with the old jar. It's saved as not written (newSticker), and the page goes down to the sticker panel. The entries this copy has waiting for the ledger's script are taken back at once,
+// in the same save as the item, and sent straight away, so a tab closed a moment later has still sent them (the
+// ledger's script skips deleted entries, and ticks off one it had already added). Whether it had is only known
 // from the sheet, asked in the same moment, before the take-back reaches it, so that's said once the sheet answers.
 function restock(it, { store = false } = {}) {
   it = item(it.id) || it;
@@ -184,6 +184,7 @@ function restock(it, { store = false } = {}) {
   if (store) { const { tagged, ...rest } = doc; doc = { ...rest, newSticker: true }; }
   ledger.put('items', doc);
   for (const q of was.unsent) ledger.del('queue', q.id);
+  for (const q of was.added) if (!q.bought && !q.gone) ledger.put('queue', restockedEntry(q, now));   // the ledger's script ticks it off Groceries
   const asked = onSheet(it.id);
   ledger.flush();
   restocked[it.id] = { at: now, stateAt: doc.stateAt, h: $('#app .notice.warn')?.offsetHeight || 0, said: null, away: store };
@@ -199,11 +200,15 @@ async function offTheList(it, doc, was, asked) {
   const still = () => { const x = item(it.id); return !!x && (x.state || 'ok') === 'ok' && x.stateAt === doc.stateAt; };
   if (!still()) { delete restocked[it.id]; return; }   // marked again since: this answer is out of date
   const taken = new Set(was.unsent.map(q => q.id));
-  let had = was.added.length > 0, unsure = false;
+  let had = was.added.some(q => !q.gone && !q.ticked), unsure = false;
   for (const q of rows || []) {
     if (!taken.has(q.id) && q.item !== it.id) continue;          // another item's (a row a 1.0 ledger deleted carries no item)
     if (q._deleted) { if (taken.has(q.id)) unsure = true; }        // read after the take-back landed: who had it?
-    else if (q.synced) { if (taken.has(q.id) || when(q) >= (it.stateAt || 0)) had = true; }
+    else if (q.synced) {
+      if (taken.has(q.id)) had = true;                             // its take-back, landing now, takes it off Groceries
+      else if (q.gone || q.ticked) continue;                       // not open on Groceries any more
+      else if (when(q) >= (it.stateAt || 0)) { had = true; if (!q.bought) ledger.put('queue', restockedEntry(q, doc.stateAt)); }   // added since this copy synced
+    }
     else if (!taken.has(q.id)) { ledger.del('queue', q.id); taken.add(q.id); }   // waiting, and not in this copy yet
   }
   if (!taken.size && !had) return answered(it, '');
@@ -216,7 +221,7 @@ function renderItem(it) {
   const s = jar ? jarState(it) : null;
   const t = jar ? tare(it) : null;
   const onList = it.state === 'low' || it.state === 'out', replace = listedFor(it, queue()) === 'old';
-  // still waiting for Home Assistant: since when its entry went on the list, instead of "On the shopping list since"
+  // still waiting for the ledger's script: since when its entry went on the list, instead of "On the shopping list since"
   const unsent = onList ? onTheList(it, queue()).unsent.map(when) : [], waitSince = unsent.length ? sinceText(Math.min(...unsent)) : '';
   const done = restocked[it.id], justNow = !onList && done && done.stateAt === it.stateAt && Date.now() - done.at < 60000;
   const calm = Date.now() < settleUntil ? ' settling' : '';
@@ -225,7 +230,7 @@ function renderItem(it) {
     h('div', { class: 'tape-wrap' }, h('span', { class: 'tape-cap' }, jar ? (TYPES[it.type] || TYPES.other).label : 'Shelf'), h('h2', { class: 'tape' }, it.name)),
     it.place ? h('p', { class: 'where' }, h('b', {}, 'Kept: '), it.place) : null,
     onList ? h('div', { class: 'notice warn' }, h('p', {}, h('b', {}, it.state === 'out' ? 'Out. ' : replace ? 'To replace. ' : 'Running low. '),
-      unsent.length ? (waitSince ? `Waiting for Home Assistant since ${waitSince}.` : 'Waiting for Home Assistant.')
+      unsent.length ? (waitSince ? `Waiting to go on Groceries since ${waitSince}.` : 'Waiting to go on Groceries.')
         : it.stateAt > SINCE ? `On the shopping list since ${dayText(today(new Date(it.stateAt)))}.` : 'On the shopping list.'))
       : justNow ? h('div', { class: 'notice ok', role: 'status', style: done.h ? `min-height:${done.h}px` : null },
         h('p', {}, h('b', {}, 'Restocked.'), done.said == null ? ' Checking the shopping list…' : done.said ? ' ' + done.said : '')) : null,
@@ -342,10 +347,10 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   if (jar) unitBeside();
   const v = await asked;
   if (!v) return;
-  // Deleted: its list entries still waiting for Home Assistant go in the same save, so it doesn't add a thing that's gone
+  // Deleted: its list entries still waiting for the ledger's script go in the same save, so it doesn't add a thing that's gone
   if (v.__danger) {
     const waiting = () => onTheList(it, queue()).unsent;
-    if (!await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.' + (waiting().length ? ' It comes off the shopping list too: Home Assistant hasn\'t got it yet.' : ''), 'Delete', { danger: true })) return;
+    if (!await confirmSheet(`Delete ${it.name}?`, 'Its sticker will open "not found" until you make an item with the same id.' + (waiting().length ? ' It comes off the shopping list too: it hasn\'t reached Groceries yet.' : ''), 'Delete', { danger: true })) return;
     const rec = ledger.undoable(() => { ledger.del('items', it.id); for (const q of waiting()) ledger.del('queue', q.id); });
     go('#'); undoToast(`${it.name} deleted.`, ledger, rec, { render, undone: () => go('#' + it.id) }); return;
   }
@@ -354,8 +359,8 @@ async function editItem(it, kind = it?.kind || 'stock', presetId = null) {
   const doc = made(v, ready), id = doc.id;
   ledger.put('items', doc);
   go('#' + id); render();
-  // An entry still waiting for Home Assistant goes on its list under the new name, but only if the sheet, asked now,
-  // says it's still waiting: rewriting one Home Assistant has fetched would have it added again. No answer, no change.
+  // An entry still waiting for the ledger's script goes on its list under the new name, but only if the sheet, asked now,
+  // says it's still waiting: rewriting one the ledger's script has fetched would have it added again. No answer, no change.
   const text = doc.buy || doc.name, renamed = () => onTheList(doc, queue()).unsent.filter(q => q.text !== text);
   if (!renamed().length || !await upToDate()) return;
   const ids = renamed().map(q => q.id);
@@ -404,9 +409,9 @@ sayLedger(ledger);
 render();
 // Pinch adds a list entry itself when a jar weighs in low; mark that jar low here, once.
 // And an entry left waiting from before the item's last restock (the phone that restocked it was closed before its
-// take-back went) is taken back, before Home Assistant's next pull adds it.
+// take-back went) is taken back, before the ledger's script adds it.
 // And one still waiting for an item that has been deleted (another phone listed it before the delete reached it).
-// And an item ticked off Home Assistant's shopping list (its entry marked bought there) is restocked, once, and said.
+// And an item ticked off your Groceries list (its entry marked bought there) is restocked, once, and said.
 function reconcile() {
   const list = queue(), back = [];   // once: each item's entries are its own, so one item's change doesn't change another's
   for (const it of items()) {

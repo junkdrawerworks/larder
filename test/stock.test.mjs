@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, listBought, boughtDoc, worthReplacing, listedFor, haStatus, sinceText, rowsFor, nameList } from '../js/stock.js';
+import { matches, grams, netGrams, ozText, ouncesInstead, gramsInstead, overNet, tare, left, freshness, latestWeighs, isLow, queueEntry, when, jarSince, jarWeigh, newJar, onTheList, pinchLow, leftovers, listBought, restockedEntry, offGroceries, boughtDoc, worthReplacing, listedFor, moveStatus, sinceText, rowsFor, nameList } from '../js/stock.js';
 // A phone on Eastern time: a jar's bought day starts at local midnight, not at UTC midnight (7 pm the evening
 // before). Node takes a new TZ at once.
 process.env.TZ = 'America/New_York';
@@ -40,7 +40,7 @@ test('one list entry until it is restocked', () => {
   const e = queueEntry(it, [], 'out', 'q1', 5);
   assert.deepEqual(e, { id: 'q1', item: 'cumin', text: 'Cumin', why: 'out', at: 5, synced: false });
   assert.equal(queueEntry({ ...it, state: 'out' }, [], 'out', 'q2'), null);
-  assert.equal(queueEntry(it, [e], 'low', 'q2'), null, 'one still waiting for Home Assistant');
+  assert.equal(queueEntry(it, [e], 'low', 'q2'), null, 'one still waiting for the script');
   assert.ok(queueEntry(it, [{ ...e, synced: true }], 'out', 'q3'), 'restocked since the last one was listed');
   assert.equal(queueEntry({ ...it, buy: 'Cumin, 2 oz' }, [], 'out', 'q4').text, 'Cumin, 2 oz');
 });
@@ -81,7 +81,7 @@ test('Pinch with no clock yet: its weighings and list entries go by when the led
   assert.equal(jarWeigh({ id: 'a', jarAt: 450 }, [untimed, older]), untimed);
   assert.equal(jarWeigh({ id: 'a', jarAt: 550 }, [untimed, older]), null);
 });
-test('restocked: what is still on its way to the list, and what Home Assistant already added', () => {
+test('restocked: what is still on its way to the list, and what the script already added', () => {
   const it = { id: 'aa', state: 'low', stateAt: 1000 };
   const q = [{ id: 'q1', item: 'aa', synced: true, at: 10 },              // an earlier time it was on the list
              { id: 'q2', item: 'aa', synced: false, at: 1000 },           // this time, not fetched yet
@@ -108,7 +108,7 @@ test('entries left waiting from before the last restock are taken back', () => {
   const rice = { id: 'rice', state: 'ok', stateAt: 2000 };
   const q = [{ id: 'q1', item: 'rice', at: 1000, synced: false },                // before the restock: left behind
              { id: 'q2', item: 'rice', at: 2500, synced: false },                // after it (another phone marked it since)
-             { id: 'q3', item: 'rice', at: 900, synced: true },                  // Home Assistant has it: nothing to take
+             { id: 'q3', item: 'rice', at: 900, synced: true },                  // the ledger's script has it: nothing to take
              { id: 'q4', item: 'rice', at: 800, synced: false, _deleted: true },
              { id: 'q5', item: 'tea', at: 1000, synced: false },
              { id: 'q6', item: 'rice', at: 1, _updated: 1500, synced: false }]; // Pinch with no clock, before the restock
@@ -160,38 +160,38 @@ test('search finds what you have, however it was typed', () => {
   assert.equal(matches(cumin, '   '), true, 'nothing typed');
 });
 
-test('when Home Assistant last picked up the list, and the line once it has stopped', () => {
+test('when the script last picked up the list, and the line once it has stopped', () => {
   const now = new Date(2026, 10, 27, 18, 5).getTime(), H = 3600e3, D = 24 * H;   // Fri Nov 27, 6:05 pm
   const sat = new Date(2026, 10, 21, 9, 30).getTime();
   const synced = (id, picked, at = picked - 60000) => ({ id, item: id, text: id, at, synced: true, _updated: picked });
   const wait = (id, at, extra = {}) => ({ id, item: id, text: id, at, synced: false, _updated: at + 2000, ...extra });
-  // Home Assistant marked coffee on Saturday, and two entries have waited 6 and 4 days since
-  let s = haStatus([synced('coffee', sat), wait('aa', now - 6 * D), wait('beans', now - 4 * D)], now);
+  // the ledger's script marked coffee on Saturday, and two entries have waited 6 and 4 days since
+  let s = moveStatus([synced('coffee', sat), wait('aa', now - 6 * D), wait('beans', now - 4 * D)], now);
   assert.deepEqual(s.waiting.map(q => q.id), ['aa', 'beans']);
   assert.equal(s.last, sat);
   assert.equal(s.late, true);
-  assert.equal(s.line, "Home Assistant hasn't picked up the list since Nov 21 (6 days). Check it's running and the Larder automation is on.");
-  assert.deepEqual(s.notice, ["Home Assistant hasn't picked up the list since Nov 21 (6 days).", "Check it's running and the Larder automation is on."]);
-  // nothing picked up ever (the guide's first Home Assistant checkpoint)
-  s = haStatus([wait('aa', now - H)], now);
-  assert.equal(s.line, "Home Assistant hasn't picked anything up yet. Check it's running and the Larder automation is on.");
+  assert.equal(s.line, "Nothing has reached your Groceries list since Nov 21 (6 days). In the ledger sheet, open Extensions, Apps Script and run startGroceries.");
+  assert.deepEqual(s.notice, ["Nothing has reached your Groceries list since Nov 21 (6 days).", "In the ledger sheet, open Extensions, Apps Script and run startGroceries."]);
+  // nothing picked up ever (the guide's first the ledger's script checkpoint)
+  s = moveStatus([wait('aa', now - H)], now);
+  assert.equal(s.line, "Nothing has reached your Groceries list yet. In the ledger sheet, open Extensions, Apps Script and run startGroceries.");
   // earlier today: the time; yesterday: one day; last year: the year
-  assert.match(haStatus([synced('c', now - 3 * H), wait('aa', now - 2 * H)], now).line, /^Home Assistant hasn't picked up the list since 3:05 pm\. /);
-  assert.match(haStatus([synced('c', now - D), wait('aa', now - 2 * H)], now).line, /since Nov 26 \(1 day\)\. /);
-  assert.match(haStatus([synced('c', new Date(2025, 11, 30).getTime()), wait('aa', now - 2 * H)], now).line, /since Dec 30, 2025 \(332 days\)\. /);
-  // not late: within half an hour of reaching the ledger (Home Assistant pulls every five minutes)
-  assert.equal(haStatus([synced('c', sat), wait('aa', now - 29 * 60000)], now).late, false);
-  assert.equal(haStatus([synced('c', sat), wait('aa', now - 31 * 60000)], now).late, true);
+  assert.match(moveStatus([synced('c', now - 3 * H), wait('aa', now - 2 * H)], now).line, /^Nothing has reached your Groceries list since 3:05 pm\. /);
+  assert.match(moveStatus([synced('c', now - D), wait('aa', now - 2 * H)], now).line, /since Nov 26 \(1 day\)\. /);
+  assert.match(moveStatus([synced('c', new Date(2025, 11, 30).getTime()), wait('aa', now - 2 * H)], now).line, /since Dec 30, 2025 \(332 days\)\. /);
+  // not late: within half an hour of reaching the ledger (the ledger's script pulls every five minutes)
+  assert.equal(moveStatus([synced('c', sat), wait('aa', now - 29 * 60000)], now).late, false);
+  assert.equal(moveStatus([synced('c', sat), wait('aa', now - 31 * 60000)], now).late, true);
   // an entry that only reached the ledger now (made offline a day ago, its _updated just now): not late yet
-  assert.equal(haStatus([synced('c', sat), wait('aa', now - D, { _updated: now - 60000 })], now).late, false);
-  // still on this phone (in its outbox): not Home Assistant's to pick up
-  assert.equal(haStatus([synced('c', sat), wait('aa', now - D)], now, ['aa']).late, false);
-  // Home Assistant picked something up ten minutes ago: it's running
-  assert.equal(haStatus([synced('c', now - 10 * 60000), wait('aa', now - D)], now).late, false);
+  assert.equal(moveStatus([synced('c', sat), wait('aa', now - D, { _updated: now - 60000 })], now).late, false);
+  // still on this phone (in its outbox): not the ledger's script's to pick up
+  assert.equal(moveStatus([synced('c', sat), wait('aa', now - D)], now, ['aa']).late, false);
+  // the ledger's script picked something up ten minutes ago: it's running
+  assert.equal(moveStatus([synced('c', now - 10 * 60000), wait('aa', now - D)], now).late, false);
   // deleted entries and synced ones don't wait; nothing waiting, nothing late
-  assert.deepEqual(haStatus([wait('aa', now - D, { _deleted: true }), synced('c', sat)], now), { waiting: [], last: sat, late: false, line: '', notice: null });
+  assert.deepEqual(moveStatus([wait('aa', now - D, { _deleted: true }), synced('c', sat)], now), { waiting: [], last: sat, late: false, line: '', notice: null });
   // the sample's ledger counts instead of keeping time: an entry's own time stands in
-  assert.equal(haStatus([{ id: 'q1', item: 'f', at: sat, synced: true, _updated: 1001 }, wait('aa', now - D, { _updated: 1002 })], now).line.includes('since Nov 21 (6 days)'), true);
+  assert.equal(moveStatus([{ id: 'q1', item: 'f', at: sat, synced: true, _updated: 1001 }, wait('aa', now - D, { _updated: 1002 })], now).line.includes('since Nov 21 (6 days)'), true);
 });
 
 test('since when, in a few words: the time today, the day this week, the date before that', () => {
@@ -239,7 +239,7 @@ test("the home page's rows read Pinch's log once, however many jars", () => {
   assert.deepEqual([fresh.w, fresh.left], [null, null]);
 });
 
-test('ticked off Home Assistant\'s list: the entry marked bought restocks its item, once, as of then', () => {
+test('ticked off Groceries: the entry marked bought restocks its item, once, as of then', () => {
   const listed = at('2026-11-20T15:00:00Z'), ticked = at('2026-11-22T21:30:00Z');   // 4:30 pm on the 22nd in New York
   const coffee = { id: 'coffee', kind: 'stock', name: 'Coffee beans', state: 'low', stateAt: listed };
   const added = { id: 'q1', item: 'coffee', text: 'Coffee beans', why: 'low', at: listed, synced: true, bought: false };
@@ -251,14 +251,14 @@ test('ticked off Home Assistant\'s list: the entry marked bought restocks its it
   assert.equal(listBought({ ...coffee, state: 'out', stateAt: ticked + 9e5 }, [{ ...got, at: listed }]), null, 'an older trip\'s entry restocked it after it went on the list again');
   assert.equal(listBought(coffee, [{ ...got, _deleted: true }]), null);
   assert.equal(listBought(coffee, [{ ...got, item: 'rice' }]), null, 'another item\'s');
-  // never earlier than it went on the list (Home Assistant's clock behind the phone's)
+  // never earlier than it went on the list (the ledger's script's clock behind the phone's)
   assert.equal(boughtDoc(coffee, { ...got, bought: listed - 60000 }).stateAt, listed + 1);
   // a jar: a new one from the store, bought that day, its weighings starting again, waiting for a sticker of its own
   const cumin = { id: 'cumin', kind: 'jar', name: 'Cumin', state: 'out', stateAt: listed, bought: '2023-06-01', netG: 42.5, fullG: 238.5, tagged: '2023-06-02' };
   const jar = boughtDoc(cumin, { ...got, item: 'cumin' });
   assert.deepEqual([jar.state, jar.stateAt, jar.bought, jar.jarAt, jar.tareG, jar.fullG, jar.newSticker, 'tagged' in jar], ['ok', ticked, '2026-11-22', ticked, 196, null, true, false]);
-  // Pinch with no clock yet lists with at 1, so its entry is timed by when the sheet got it (_updated), and Home
-  // Assistant's bought mark moves that past the time it gave: restocked after the entry, so it doesn't mark the jar low
+  // Pinch with no clock yet lists with at 1, so its entry is timed by when the sheet got it (_updated), and the
+  // ledger's script's bought mark moves that past the time it gave: restocked after the entry, so it doesn't mark the jar low
   // again and get it restocked a second time
   const pinch = { id: 'p1', item: 'cumin', text: 'Cumin, ground', why: 'pinch', at: 1, synced: true, bought: ticked, _updated: ticked + 2500 };
   const low = { ...cumin, state: 'low', stateAt: listed };
@@ -292,4 +292,25 @@ test('why it is on the list: Replace it says old, until it is restocked', () => 
   assert.equal(listedFor(it, [{ item: 'oregano', why: 'old', at: 50 }, { item: 'oregano', why: 'pinch', at: 100 }]), 'pinch', 'an older listing\'s entry');
   assert.equal(listedFor({ ...it, state: 'ok' }, [{ item: 'oregano', why: 'old', at: 100 }]), null);
   assert.equal(listedFor(it, [{ item: 'oregano', why: 'old', at: 100, _deleted: true }]), null);
+});
+
+test('restocked here while on Groceries: marked bought for the script to tick off, and a clockless Pinch entry stays before the restock', () => {
+  const jar = { id: 'mace', kind: 'jar', state: 'ok', stateAt: 5000 };
+  const q = { id: 'q1', item: 'mace', why: 'pinch', at: 1, synced: true, task: 'T1', _updated: 3000 };
+  const done = restockedEntry(q, 5000);
+  assert.deepEqual([done.at, done.bought, done.ticked, done.task], [3000, 5000, undefined, 'T1']);
+  assert.equal(pinchLow(jar, [{ ...done, _updated: 5001 }]), null, 'the restock listed it again');
+  // it isn't the script picking something up
+  const now = new Date(2026, 10, 27, 9).getTime(), D = 86400000;
+  const wait = { id: 'w', item: 'aa', at: now - D, synced: false, _updated: now - D };
+  assert.equal(moveStatus([wait, { ...done, _updated: now - 1000 }], now).late, true);
+  assert.equal(moveStatus([wait, { ...done, ticked: true, _updated: now - 1000 }], now).late, false);
+});
+
+test('deleted from Groceries by hand', () => {
+  const it = { id: 'tea', state: 'low', stateAt: 100 }, q = { id: 'q1', item: 'tea', at: 100, synced: true, gone: true };
+  assert.equal(offGroceries(it, [q]), true);
+  assert.equal(offGroceries(it, [{ ...q, gone: undefined }]), false);
+  assert.equal(offGroceries(it, []), false);
+  assert.equal(offGroceries(it, [q, { id: 'q2', item: 'tea', at: 200, synced: false }]), false);
 });

@@ -132,7 +132,7 @@ export const matches = (item, q) => found(q, item.name, item.place, item.buy);
 export const isLow = (item, pct) => pct != null && pct <= (item.lowPct > 0 ? item.lowPct : 20);
 
 // A shopping-list entry for an item, or null when it's already on the list: the item was marked low or out and
-// hasn't been restocked since, or an entry is still waiting for Home Assistant.
+// hasn't been restocked since, or an entry is still waiting for the ledger's script.
 export function queueEntry(item, queue, why, id, now = Date.now()) {
   if (item.state === 'low' || item.state === 'out') return null;
   if (queue.some(q => q.item === item.id && !q.synced && !q._deleted)) return null;
@@ -146,7 +146,7 @@ export function pinchLow(item, queue) {
   const mine = queue.filter(q => q.why === 'pinch' && q.item === item.id && !q._deleted && when(q) > (item.stateAt || 0));
   return mine.sort((a, b) => when(b) - when(a))[0] || null;
 }
-// Entries still waiting for Home Assistant from before the item was last restocked (or made): a phone that restocked it
+// Entries still waiting for the ledger's script from before the item was last restocked (or made): a phone that restocked it
 // and was closed before its take-back went, or an older Larder, left them. They're taken back when Larder next loads.
 export function leftovers(item, queue) {
   if ((item.state || 'ok') !== 'ok') return [];
@@ -160,9 +160,8 @@ export function listedFor(item, queue) {
   return mine[0]?.why || null;
 }
 
-// Ticked off Home Assistant's list: the entry Home Assistant added for this item since it went on the list, marked
-// bought at the first pull that saw it ticked off, or null. bought is Home Assistant's clock at that pull, up to five
-// minutes after the tick (later if Home Assistant was off): its shopping list keeps no time an item was ticked off.
+// Ticked off Groceries: the entry the ledger's script put there for this item since it went on the list, once the script
+// has seen it ticked off, or null. bought is when it was ticked, from Google Tasks; the script looks every five minutes.
 // Larder then marks the item restocked (boughtDoc), as of that time, so the next look finds it ok and changes nothing;
 // an entry from before the item last went on the list is an older trip's.
 export function listBought(item, queue) {
@@ -170,7 +169,7 @@ export function listBought(item, queue) {
   const mine = queue.filter(q => q.item === item.id && !q._deleted && q.bought > 0 && when(q) >= (item.stateAt || 0));
   return mine.sort((a, b) => b.bought - a.bought)[0] || null;
 }
-// The item as restocked by that entry: off the list as of the pull that saw it ticked off (bought), never before it
+// The item as restocked by that entry: off the list as of when it was ticked off (bought), never before it
 // went on, and never before the entry itself. A Pinch with no clock yet lists with at 1, so its entry is timed by when
 // the sheet got it (_updated), which the bought mark itself moves past bought: restocked before that, the entry would
 // mark the jar low again (pinchLow). A jar is a new one from the store, as Bought a new jar's first answer: bought that
@@ -183,40 +182,47 @@ export function boughtDoc(item, q) {
   return { ...jar, newSticker: true };
 }
 
-// This item's list entries, when it's restocked: those still waiting for Home Assistant (taken back), and those Home
-// Assistant has already added since the item went on the list (to be ticked off there).
+// This item's list entries, when it's restocked: those still waiting for the ledger's script (taken back), and those the
+// ledger's script has already added since the item went on the list (ticked off there by the script: restockedEntry).
 export function onTheList(item, queue) {
   const mine = queue.filter(q => q.item === item.id && !q._deleted);
   return { unsent: mine.filter(q => !q.synced), added: mine.filter(q => q.synced && when(q) >= (item.stateAt || 0)) };
 }
 
+// An entry on Groceries whose item has been restocked here: bought now, without ticked, so the ledger's script ticks it
+// off there. Its at is kept as when it was listed: a clockless Pinch's entry is timed by _updated, which this write moves
+// past the restock, and pinchLow would list the jar again.
+export const restockedEntry = (q, now = Date.now()) => ({ ...q, at: when(q), bought: now });
+// Deleted from Groceries by hand (not ticked off) since the item went on the list: still low here until it's restocked.
+export const offGroceries = (item, queue) => { const { unsent, added } = onTheList(item, queue); return !unsent.length && added.length > 0 && added.every(q => q.gone); };
+
 // Names in a sentence: "Rice", "Coffee beans and Cumin, ground", "Coffee beans; Cumin, ground; and Rice". Semicolons
 // between three or more, since a name can hold a comma of its own.
 export const nameList = names => names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join('; ')}; and ${names.at(-1)}`;
 
-// ---- is Home Assistant picking up the list?
-// It pulls the list every five minutes and marks each entry it takes (synced), which stamps the entry's _updated: the
-// newest of those is when it last picked something up. An entry that has waited half an hour since it reached the
-// ledger means it has stopped (or its package, its secrets or the automation is off). held: ids still on this phone
-// (its outbox), which haven't reached the ledger, so aren't Home Assistant's to pick up yet.
-export const HA_LATE = 30 * 60000;
+// ---- is the ledger's script moving the list to Groceries?
+// It looks at the list every five minutes and marks each entry it takes (synced), which stamps the entry's _updated: the
+// newest of those is when it last picked something up (not one Larder itself has marked bought since: restockedEntry). An entry that has waited half an hour since it reached the
+// ledger means it has stopped (or was never started: startGroceries in the ledger's Apps Script). held: ids still on this phone
+// (its outbox), which haven't reached the ledger, so aren't the script's to pick up yet.
+export const MOVE_LATE = 30 * 60000;
 const REAL = Date.UTC(2020, 0, 1);   // an older time isn't one (the sample's ledger counts; Pinch before its clock)
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const clock = d => `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'am' : 'pm'}`;
 const date = (d, now) => `${MON[d.getMonth()]} ${d.getDate()}${d.getFullYear() === now.getFullYear() ? '' : ', ' + d.getFullYear()}`;
-export function haStatus(queue, now = Date.now(), held = []) {
+export function moveStatus(queue, now = Date.now(), held = []) {
   const live = queue.filter(q => !q._deleted);
   const stamp = q => (q._updated > REAL ? q._updated : when(q));   // when the ledger last had it from someone
   const waiting = live.filter(q => !q.synced);
   const sent = waiting.filter(q => !held.includes(q.id)).map(stamp);
-  const picked = live.filter(q => q.synced).map(stamp).filter(t => t > REAL);
+  const picked = live.filter(q => q.synced && (!q.bought || q.ticked)).map(stamp).filter(t => t > REAL);
   const last = picked.length ? Math.max(...picked) : 0;
-  const late = sent.length > 0 && now - Math.min(...sent) > HA_LATE && now - last > HA_LATE;
+  const late = sent.length > 0 && now - Math.min(...sent) > MOVE_LATE && now - last > MOVE_LATE;
   if (!late) return { waiting, last, late, line: '', notice: null };
   const n = new Date(now), d = new Date(last), days = daysSince(today(d), n);
-  const head = !last ? 'Home Assistant hasn\'t picked anything up yet.'
-    : `Home Assistant hasn't picked up the list since ${days < 1 ? clock(d) : `${date(d, n)} (${days === 1 ? '1 day' : days + ' days'})`}.`;
-  const notice = [head, 'Check it\'s running and the Larder automation is on.'];
+  const head = !last ? 'Nothing has reached your Groceries list yet.'
+    : `Nothing has reached your Groceries list since ${days < 1 ? clock(d) : `${date(d, n)} (${days === 1 ? '1 day' : days + ' days'})`}.`;
+  const notice = [head, 'In the ledger sheet, open Extensions, Apps Script and run startGroceries.'];
   return { waiting, last, late, line: notice.join(' '), notice };
 }
 // Since when, in a few words: the time today ('9:04 am'), the day this week ('Sat'), the date before that ('Nov 20',

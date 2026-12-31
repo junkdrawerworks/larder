@@ -29,7 +29,7 @@ test("a jar Pinch put on the list counts, as Larder will mark it low; one from b
   assert.deepEqual(look(reader({ items, queue: [{ ...pinch('2026-11-25T12:00:00Z'), _deleted: true }] }), now), [], 'a deleted entry');
 });
 
-test("ticked off Home Assistant's list: not on the list any more, as Larder will mark it restocked when it next opens", async () => {
+test("ticked off Groceries: not on the list any more, as Larder will mark it restocked when it next opens", async () => {
   const { things } = await import('../js/attention.js');
   const listedAt = T('2026-11-20T15:00:00Z');
   const items = [{ id: 'coffee', name: 'Coffee beans', place: 'Pantry', state: 'low', stateAt: listedAt }, { id: 'rice', name: 'Rice', state: 'out', stateAt: listedAt }];
@@ -42,12 +42,12 @@ test("ticked off Home Assistant's list: not on the list any more, as Larder will
   assert.deepEqual(look(reader({ items: again, queue }), now), [{ text: 'Larder: 1 on the list', href: './' }]);
 });
 
-test("Home Assistant not picking the list up is Larder's own notice", () => {
+test("the script not picking the list up is Larder's own notice", () => {
   const items = [{ id: 'rice', name: 'Rice', state: 'out', stateAt: T('2026-11-26T09:00:00') }];
   const queue = [{ id: 'q1', item: 'rice', text: 'Rice', why: 'out', at: T('2026-11-26T09:00:00'), synced: false, _updated: T('2026-11-26T09:00:00') },
     { id: 'q0', item: 'oats', text: 'Oats', why: 'low', at: T('2026-11-20T08:00:00'), synced: true, _updated: T('2026-11-20T08:05:00') }];
   assert.deepEqual(look(reader({ items, queue }), now), [{ text: 'Larder: 1 on the list', href: './' },
-    { text: 'Larder: Home Assistant hasn\'t picked up the list since Nov 20 (6 days).', href: './' }]);
+    { text: 'Larder: Nothing has reached your Groceries list since Nov 20 (6 days).', href: './' }]);
   assert.deepEqual(look(reader({ items, queue }), new Date(2026, 10, 26, 9, 20)), [{ text: 'Larder: 1 on the list', href: './' }], 'waiting 20 minutes: not yet');
 });
 
